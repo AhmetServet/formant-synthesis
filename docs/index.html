@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Formant Synthesis — Theory, Turkish Phonology &amp; Implementation</title>
+<style>
+  :root {
+    --bg: #fafbfc;
+    --surface: #ffffff;
+    --text: #1a1a2e;
+    --text-muted: #5a5a7a;
+    --primary: #2563eb;
+    --primary-light: #dbeafe;
+    --border: #e2e8f0;
+    --code-bg: #f1f5f9;
+    --sidebar-w: 280px;
+    --accent: #7c3aed;
+    --warn: #d97706;
+    --good: #059669;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; font-size: 16px; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.7;
+  }
+
+  /* ── Sidebar ─────────────────────────── */
+  #sidebar {
+    position: fixed;
+    left: 0; top: 0; bottom: 0;
+    width: var(--sidebar-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 2rem 1.5rem;
+    z-index: 10;
+  }
+  #sidebar h1 {
+    font-size: 1.1rem;
+    font-weight: 700;
+    margin-bottom: 1.5rem;
+    color: var(--primary);
+    letter-spacing: -0.02em;
+  }
+  #sidebar nav a {
+    display: block;
+    padding: 0.35rem 0;
+    font-size: 0.875rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border-left: 3px solid transparent;
+    padding-left: 1rem;
+    transition: all 0.15s;
+  }
+  #sidebar nav a:hover,
+  #sidebar nav a.active {
+    color: var(--primary);
+    border-left-color: var(--primary);
+    background: var(--primary-light);
+    border-radius: 0 4px 4px 0;
+  }
+  #sidebar nav .l2 { padding-left: 2rem; font-size: 0.8125rem; }
+
+  /* ── Main content ────────────────────── */
+  #main {
+    margin-left: var(--sidebar-w);
+    max-width: 900px;
+    padding: 3rem 4rem 6rem;
+  }
+  #main section {
+    margin-bottom: 4rem;
+    padding-top: 1rem;
+  }
+  #main h2 {
+    font-size: 1.75rem;
+    font-weight: 700;
+    margin-bottom: 1.25rem;
+    color: var(--primary);
+    letter-spacing: -0.02em;
+    border-bottom: 2px solid var(--border);
+    padding-bottom: 0.5rem;
+  }
+  #main h3 {
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 1.75rem 0 0.75rem;
+    color: var(--text);
+  }
+  #main h4 {
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 1.25rem 0 0.5rem;
+    color: var(--text-muted);
+  }
+  #main p {
+    margin-bottom: 1rem;
+    color: var(--text);
+  }
+
+  /* ── Tables ──────────────────────────── */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.5rem 0;
+    font-size: 0.9375rem;
+    background: var(--surface);
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,.04);
+  }
+  th, td {
+    padding: 0.65rem 1rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    background: #f8fafc;
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #f8fafc; }
+
+  /* ── Code ────────────────────────────── */
+  code {
+    background: var(--code-bg);
+    padding: 0.15em 0.4em;
+    border-radius: 4px;
+    font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+    font-size: 0.875em;
+    color: var(--accent);
+  }
+  pre {
+    background: #1e293b;
+    color: #e2e8f0;
+    padding: 1.25rem 1.5rem;
+    border-radius: 8px;
+    overflow-x: auto;
+    margin: 1rem 0 1.5rem;
+    font-size: 0.85rem;
+    line-height: 1.6;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  /* ── Callouts ────────────────────────── */
+  .callout {
+    padding: 1rem 1.25rem;
+    border-radius: 8px;
+    margin: 1.25rem 0;
+    border-left: 4px solid;
+  }
+  .callout-info  { background: #eff6ff; border-color: var(--primary); }
+  .callout-warn  { background: #fffbeb; border-color: var(--warn); }
+  .callout-good  { background: #ecfdf5; border-color: var(--good); }
+
+  /* ── Inline figures ──────────────────── */
+  .fig {
+    display: block;
+    margin: 1.5rem auto;
+    max-width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+  }
+  .fig svg { display: block; margin: 0 auto; }
+  .fig-caption {
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin-top: 0.5rem;
+  }
+
+  /* ── Formant chart dots ──────────────── */
+  .chart-placeholder {
+    width: 100%; aspect-ratio: 16/10;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    margin: 1.5rem 0;
+  }
+
+  /* ── Responsive ──────────────────────── */
+  @media (max-width: 900px) {
+    #sidebar {
+      position: static;
+      width: 100%;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+    }
+    #sidebar nav a { display: inline; border-left: none; padding: 0 .5rem; }
+    #main { margin-left: 0; padding: 2rem 1.5rem; }
+  }
+
+  .formula {
+    font-family: 'Times New Roman', serif;
+    font-style: italic;
+    font-size: 1.05em;
+    color: var(--text);
+  }
+  sup { font-size: 0.75em; }
+  sub { font-size: 0.75em; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════ SIDEBAR ═══════════ -->
+<aside id="sidebar">
+  <h1>📐 Formant Synthesis<br><small style="font-weight:400;color:var(--text-muted);">Turkish Language</small></h1>
+  <nav>
+    <a href="#intro">1. Introduction</a>
+    <a href="#physics">2. Physics of Speech</a>
+    <a href="#source-filter">3. Source-Filter Model</a>
+    <a href="#klatt">4. The Klatt Synthesizer</a>
+    <a href="#digital">5. Digital Implementation</a>
+    <a href="#turkish-phonology">6. Turkish Phonology</a>
+    <a href="#formant-tables">7. Formant Tables for Turkish</a>
+    <a href="#lpc-analysis">8. Voice Analysis &amp; LPC</a>
+    <a href="#cli-usage">9. CLI Usage</a>
+    <a href="#web-ui">10. Web Interface</a>
+    <a href="#references">11. References</a>
+  </nav>
+</aside>
+
+<!-- ═══════════ MAIN ═══════════ -->
+<main id="main">
+
+<!-- ────────────────────────────────── -->
+<section id="intro">
+  <h2>1. Introduction</h2>
+
+  <p>
+    <strong>Formant synthesis</strong> is a method of generating speech by modeling the human vocal
+    tract as a set of resonant filters. Instead of concatenating pre-recorded speech segments (as in
+    concatenative synthesis), formant synthesis constructs speech from first principles: a sound
+    <em>source</em> (glottal pulses or noise) is passed through a <em>filter</em> that mimics the
+    resonances of the vocal tract. These resonances are called <strong>formants</strong>.
+  </p>
+
+  <div class="callout callout-info">
+    <strong>Key insight:</strong> Any vowel can be synthesized with just 3–4 formant frequencies
+    (F₁, F₂, F₃, F₄) and their bandwidths. The human ear identifies vowels primarily by the
+    relationship between the first two formants (F₁ and F₂).
+  </div>
+
+  <p>
+    The modern formant synthesizer was pioneered by <strong>Dennis Klatt</strong> at MIT in 1980.
+    His <em>Klatt Synthesizer</em> (also known as KLSYN88 or DECTalk) became the gold standard
+    for rule-based speech synthesis. It models the vocal tract with a cascade of second-order
+    digital resonators for sonorant sounds (vowels, nasals, liquids) and a parallel configuration
+    for obstruents (fricatives, plosives).
+  </p>
+
+  <h3>Why Turkish?</h3>
+  <p>
+    Turkish is an agglutinative language with <strong>8 vowel phonemes</strong> and a rich consonant
+    inventory of 21 phonemes. Its <strong>vowel harmony</strong> system (front/back and
+    rounded/unrounded) creates systematic formant patterns that are particularly well-suited to
+    formant-based modeling. Turkish has a nearly one-to-one grapheme-to-phoneme correspondence,
+    making text-to-phoneme conversion straightforward compared to English or French.
+  </p>
+
+  <h3>What This Project Provides</h3>
+  <ul>
+    <li>A <strong>Klatt-style formant synthesizer</strong> implementing cascade and parallel resonator branches</li>
+    <li>A complete <strong>Turkish phoneme database</strong> with default formant values from acoustic phonetics literature</li>
+    <li>A <strong>voice analyzer</strong> that extracts F₀ and F₁–F₄ from WAV recordings using Linear Predictive Coding</li>
+    <li>A <strong>sentence builder</strong> that chains phonemes with coarticulation (smooth formant transitions)</li>
+    <li>A <strong>CLI</strong> for scripting and batch processing</li>
+    <li>A <strong>Streamlit web UI</strong> with interactive formant sliders and real-time synthesis</li>
+  </ul>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="physics">
+  <h2>2. Physics of Speech Production</h2>
+
+  <h3>2.1 Vocal Anatomy</h3>
+  <p>
+    Speech is produced by the coordinated action of three subsystems:
+  </p>
+  <ol>
+    <li><strong>Respiratory system</strong> (lungs, diaphragm) — provides the air stream (power source)</li>
+    <li><strong>Larynx</strong> (vocal folds) — modulates the air stream into periodic pulses (phonation) or leaves it as continuous flow (whisper, unvoiced sounds)</li>
+    <li><strong>Vocal tract</strong> (pharynx, oral cavity, nasal cavity, tongue, lips, jaw) — acts as a time-varying acoustic filter that shapes the spectrum</li>
+  </ol>
+
+  <div class="fig">
+    <svg viewBox="0 0 400 300" style="max-width:400px;">
+      <!-- Simplified vocal tract sagittal view -->
+      <defs>
+        <linearGradient id="vtGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#e2e8f0"/>
+          <stop offset="100%" stop-color="#f1f5f9"/>
+        </linearGradient>
+      </defs>
+      <!-- Lungs -->
+      <ellipse cx="200" cy="270" rx="60" ry="20" fill="#fecaca" stroke="#dc2626" stroke-width="1.5"/>
+      <text x="200" y="275" text-anchor="middle" font-size="10" fill="#991b1b">Lungs</text>
+      <!-- Trachea -->
+      <rect x="194" y="200" width="12" height="60" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+      <!-- Larynx -->
+      <rect x="190" y="185" width="20" height="20" rx="4" fill="#fde68a" stroke="#d97706" stroke-width="1.5"/>
+      <text x="200" y="198" text-anchor="middle" font-size="9" fill="#92400e">Larynx</text>
+      <!-- Pharynx -->
+      <path d="M194 185 C190 140 180 120 175 90" stroke="#94a3b8" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.5"/>
+      <!-- Oral cavity -->
+      <path d="M175 90 C170 70 180 50 210 40 C240 30 280 30 310 40" stroke="#94a3b8" stroke-width="16" fill="none" stroke-linecap="round" opacity="0.5"/>
+      <!-- Tongue -->
+      <ellipse cx="230" cy="62" rx="45" ry="10" fill="#fca5a5" stroke="#dc2626" stroke-width="1" transform="rotate(-5 230 62)"/>
+      <text x="230" y="65" text-anchor="middle" font-size="9" fill="#991b1b">Tongue</text>
+      <!-- Lips -->
+      <ellipse cx="318" cy="42" rx="8" ry="6" fill="#fca5a5" stroke="#dc2626" stroke-width="1"/>
+      <!-- Nasal cavity -->
+      <path d="M180 90 C180 50 200 30 230 25" stroke="#cbd5e1" stroke-width="14" fill="none" stroke-linecap="round"/>
+      <text x="205" y="55" text-anchor="middle" font-size="9" fill="#64748b">Nasal</text>
+      <text x="205" y="65" text-anchor="middle" font-size="9" fill="#64748b">cavity</text>
+      <!-- Velum -->
+      <circle cx="180" cy="85" r="6" fill="#c084fc" stroke="#7c3aed" stroke-width="1"/>
+      <text x="165" y="82" text-anchor="end" font-size="9" fill="#6b21a8">Velum</text>
+      <!-- Labels -->
+      <text x="340" y="42" text-anchor="start" font-size="10" fill="#64748b">Lips</text>
+      <text x="330" y="100" text-anchor="start" font-size="9" fill="#64748b">Oral cavity</text>
+      <text x="130" y="155" text-anchor="end" font-size="9" fill="#64748b">Pharynx</text>
+    </svg>
+    <div class="fig-caption">Figure 1: Simplified sagittal view of the human vocal tract. The shape of the oral cavity, tongue position, and lip rounding determine formant frequencies.</div>
+  </div>
+
+  <h3>2.2 The Tube Model</h3>
+  <p>
+    For vowels, the vocal tract can be approximated as a <strong>uniform tube</strong> closed at one
+    end (glottis) and open at the other (lips). Standing waves form in this tube at frequencies where
+    the tube length is an odd multiple of quarter-wavelengths:
+  </p>
+
+  <div style="text-align:center;margin:1.5rem 0;">
+    <span class="formula">F<sub>n</sub> = (2n − 1) · c / (4L)</span>
+  </div>
+
+  <p>
+    where <em>c</em> ≈ 35,000 cm/s (speed of sound in warm, humid air) and <em>L</em> ≈ 17.5 cm
+    (average male vocal tract length). This gives neutral-vowel (schwa) formants at approximately
+    500, 1500, 2500, 3500 Hz — which correspond to F₁, F₂, F₃, and F₄ for the vowel /ə/.
+  </p>
+
+  <h3>2.3 Perturbation Theory</h3>
+  <p>
+    Real vowels deviate from the uniform tube because the tongue, lips, and jaw change the
+    cross-sectional area along the tract. <strong>Perturbation theory</strong> tells us:
+  </p>
+  <ul>
+    <li><strong>Constriction near the glottis</strong> (pharyngeal) → raises F₁, lowers F₂ → open vowels like /a/</li>
+    <li><strong>Constriction near the lips</strong> (palatal) → lowers F₁, raises F₂ → close front vowels like /i/</li>
+    <li><strong>Lip rounding</strong> (labial) → lowers all formants, especially F₂ → rounded vowels like /u/, /ü/</li>
+    <li><strong>Constriction at the velum</strong> (velar) → raises F₂ → back vowels like /ɯ/</li>
+  </ul>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="source-filter">
+  <h2>3. Source-Filter Model</h2>
+
+  <p>
+    The <strong>source-filter model</strong> is the theoretical foundation of all formant synthesis.
+    It decomposes speech into:
+  </p>
+
+  <div class="callout callout-info">
+    <strong>Speech(t) = Source(t) ∗ Filter(t)</strong><br>
+    In the frequency domain: <strong>S(f) = Source(f) × Filter(f) × Radiation(f)</strong>
+  </div>
+
+  <h3>3.1 The Glottal Source</h3>
+  <p>
+    During voiced speech, the vocal folds vibrate, producing a quasi-periodic train of air pulses.
+    The rate of vibration is the <strong>fundamental frequency</strong> (F₀), perceived as pitch.
+    Typical F₀ ranges:
+  </p>
+
+  <table>
+    <tr><th>Speaker</th><th>F₀ range (Hz)</th><th>Mean F₀</th></tr>
+    <tr><td>Adult male</td><td>80–160</td><td>~120</td></tr>
+    <tr><td>Adult female</td><td>160–280</td><td>~210</td></tr>
+    <tr><td>Child</td><td>250–400</td><td>~300</td></tr>
+  </table>
+
+  <p>
+    The glottal pulse is not a simple sine wave. Its spectrum rolls off at approximately
+    <strong>−12 dB per octave</strong> above F₀, creating the characteristic "buzzy" quality of
+    the voice source. A common mathematical model is the <strong>LF (Liljencrants-Fant) model</strong>,
+    but for implementation we use a simplified polynomial:
+  </p>
+
+  <pre><code>Pulse(t) = │ 3(t/OQ)² − 2(t/OQ)³   for 0 ≤ t ≤ OQ·T₀
+          │ 0                        otherwise
+
+where OQ = Open Quotient (typically 0.4–0.6)
+      T₀ = 1 / F₀  (period)</code></pre>
+
+  <h3>3.2 Unvoiced Sources</h3>
+  <p>
+    For unvoiced consonants (like /s/, /f/, /t/), the source is <strong>turbulent noise</strong>
+    generated by forcing air through a narrow constriction. This is modeled as <strong>white Gaussian
+    noise</strong>, optionally shaped by a low-pass filter to simulate the spectral characteristics
+    of the constriction location.
+  </p>
+
+  <p>
+    For <strong>voiced fricatives</strong> (/v/, /z/, /j/), <strong>mixed excitation</strong> is
+    used: periodic glottal pulses and noise are summed before filtering.
+  </p>
+
+  <h3>3.3 The Vocal Tract Filter</h3>
+  <p>
+    The vocal tract transfer function <em>V(f)</em> is characterized by a series of resonances
+    (formants) and anti-resonances (zeros, for nasal and lateral sounds). For vowels, the filter
+    is <strong>all-pole</strong>: it has only resonances and no zeros:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">V(s) = 1 / ∏<sub>k=1</sub><sup>N</sup> (s² + 2πB<sub>k</sub>s + (2πF<sub>k</sub>)²)</span>
+  </div>
+
+  <p>
+    Each formant is defined by its <strong>center frequency</strong> F<sub>k</sub> and
+    <strong>bandwidth</strong> B<sub>k</sub>. Bandwidths are typically 40–200 Hz and increase
+    with formant number. Wider bandwidths correspond to more damping (= less resonant, broader peaks).
+  </p>
+
+  <h3>3.4 Radiation Characteristic</h3>
+  <p>
+    At the lips, sound radiates into free space. This acts as a high-pass filter with approximately
+    <strong>+6 dB per octave</strong> rise. The combined effect of the glottal source (−12 dB/oct)
+    and radiation (+6 dB/oct) gives a net <strong>−6 dB per octave</strong> spectral tilt in the
+    radiated speech signal.
+  </p>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="klatt">
+  <h2>4. The Klatt Synthesizer</h2>
+
+  <p>
+    Dennis Klatt's 1980 synthesizer (and its 1988 revision, KLSYN88) uses a hybrid
+    <strong>cascade/parallel</strong> architecture. The choice of configuration depends on the
+    sound being synthesized.
+  </p>
+
+  <h3>4.1 Cascade Configuration (Vowels, Sonorants)</h3>
+  <p>
+    Formant resonators are connected <strong>in series</strong>. The output of one resonator feeds
+    the input of the next. This configuration naturally produces the correct spectral tilt for
+    sonorant sounds without needing explicit amplitude control for each formant.
+  </p>
+
+  <div class="fig">
+    <svg viewBox="0 0 600 120" style="max-width:600px;">
+      <!-- Cascade block diagram -->
+      <rect x="10" y="35" width="80" height="40" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="50" y="60" text-anchor="middle" font-size="11">Glottal</text>
+      <text x="50" y="72" text-anchor="middle" font-size="9" fill="#64748b">Source</text>
+
+      <polygon points="95,55 105,45 105,65" fill="#94a3b8"/>
+
+      <rect x="110" y="30" width="70" height="50" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="145" y="52" text-anchor="middle" font-size="10">R1</text>
+      <text x="145" y="66" text-anchor="middle" font-size="9" fill="#64748b">F₁,B₁</text>
+
+      <polygon points="185,55 195,45 195,65" fill="#94a3b8"/>
+
+      <rect x="200" y="30" width="70" height="50" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="235" y="52" text-anchor="middle" font-size="10">R2</text>
+      <text x="235" y="66" text-anchor="middle" font-size="9" fill="#64748b">F₂,B₂</text>
+
+      <polygon points="275,55 285,45 285,65" fill="#94a3b8"/>
+
+      <rect x="290" y="30" width="70" height="50" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="325" y="52" text-anchor="middle" font-size="10">R3</text>
+      <text x="325" y="66" text-anchor="middle" font-size="9" fill="#64748b">F₃,B₃</text>
+
+      <polygon points="365,55 375,45 375,65" fill="#94a3b8"/>
+
+      <rect x="380" y="30" width="70" height="50" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="415" y="52" text-anchor="middle" font-size="10">R4</text>
+      <text x="415" y="66" text-anchor="middle" font-size="9" fill="#64748b">F₄,B₄</text>
+
+      <polygon points="455,55 465,45 465,65" fill="#94a3b8"/>
+
+      <rect x="470" y="35" width="80" height="40" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="510" y="60" text-anchor="middle" font-size="11">Radiation</text>
+
+      <polygon points="555,55 570,55" fill="#94a3b8"/>
+
+      <text x="580" y="60" text-anchor="start" font-size="10">→ Audio</text>
+    </svg>
+    <div class="fig-caption">Figure 2: Cascade configuration — resonators in series. Each R<sub>k</sub> is a second-order digital filter at F<sub>k</sub> with bandwidth B<sub>k</sub>.</div>
+  </div>
+
+  <h3>4.2 Parallel Configuration (Fricatives, Plosives)</h3>
+  <p>
+    Formant resonators are connected <strong>in parallel</strong>. Each formant receives the
+    excitation source independently, and the outputs are summed. This allows independent amplitude
+    control (A<sub>k</sub>) for each formant, which is necessary for modeling frication spectra
+    that don't follow the natural −6 dB/oct tilt of the cascade.
+  </p>
+
+  <div class="fig">
+    <svg viewBox="0 0 600 200" style="max-width:600px;">
+      <!-- Parallel block diagram -->
+      <rect x="10" y="75" width="70" height="40" rx="6" fill="#fef3c7" stroke="#d97706"/>
+      <text x="45" y="100" text-anchor="middle" font-size="11">Noise</text>
+
+      <!-- Split lines -->
+      <line x1="80" y1="95" x2="110" y2="35" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="80" y1="95" x2="110" y2="70" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="80" y1="95" x2="110" y2="105" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="80" y1="95" x2="110" y2="140" stroke="#94a3b8" stroke-width="1.5"/>
+
+      <!-- R1 -->
+      <rect x="115" y="15" width="80" height="40" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="155" y="32" text-anchor="middle" font-size="10">R1 (F₁,B₁)</text>
+      <text x="155" y="46" text-anchor="middle" font-size="9" fill="#64748b">× A₁</text>
+
+      <!-- R2 -->
+      <rect x="115" y="50" width="80" height="40" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="155" y="67" text-anchor="middle" font-size="10">R2 (F₂,B₂)</text>
+      <text x="155" y="81" text-anchor="middle" font-size="9" fill="#64748b">× A₂</text>
+
+      <!-- R3 -->
+      <rect x="115" y="85" width="80" height="40" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="155" y="102" text-anchor="middle" font-size="10">R3 (F₃,B₃)</text>
+      <text x="155" y="116" text-anchor="middle" font-size="9" fill="#64748b">× A₃</text>
+
+      <!-- R4 -->
+      <rect x="115" y="120" width="80" height="40" rx="6" fill="#f0fdf4" stroke="#16a34a"/>
+      <text x="155" y="137" text-anchor="middle" font-size="10">R4 (F₄,B₄)</text>
+      <text x="155" y="151" text-anchor="middle" font-size="9" fill="#64748b">× A₄</text>
+
+      <!-- Merge lines -->
+      <line x1="195" y1="35" x2="230" y2="95" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="195" y1="70" x2="230" y2="95" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="195" y1="105" x2="230" y2="95" stroke="#94a3b8" stroke-width="1.5"/>
+      <line x1="195" y1="140" x2="230" y2="95" stroke="#94a3b8" stroke-width="1.5"/>
+
+      <!-- Sum -->
+      <circle cx="250" cy="95" r="18" fill="#e2e8f0" stroke="#64748b"/>
+      <text x="250" y="99" text-anchor="middle" font-size="12">Σ</text>
+
+      <polygon points="273,95 283,85 283,105" fill="#94a3b8"/>
+
+      <!-- Radiation -->
+      <rect x="288" y="75" width="70" height="40" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="323" y="100" text-anchor="middle" font-size="11">Radiation</text>
+
+      <polygon points="363,95 373,95" fill="#94a3b8"/>
+      <text x="380" y="100" text-anchor="start" font-size="10">→ Audio</text>
+    </svg>
+    <div class="fig-caption">Figure 3: Parallel configuration — independent amplitude per formant. Used for fricatives and plosive bursts.</div>
+  </div>
+
+  <h3>4.3 Klatt Control Parameters</h3>
+
+  <table>
+    <tr><th>Symbol</th><th>Parameter</th><th>Typical Range</th><th>Description</th></tr>
+    <tr><td><strong>F₀</strong></td><td>Fundamental frequency</td><td>60–400 Hz</td><td>Pitch of the voice</td></tr>
+    <tr><td><strong>F₁–F₆</strong></td><td>Formant frequencies</td><td>200–5000 Hz</td><td>Resonance center frequencies</td></tr>
+    <tr><td><strong>B₁–B₆</strong></td><td>Formant bandwidths</td><td>30–1000 Hz</td><td>Width of each resonance</td></tr>
+    <tr><td><strong>AV</strong></td><td>Amplitude of voicing</td><td>0–80 dB</td><td>Overall level of voiced excitation</td></tr>
+    <tr><td><strong>AF</strong></td><td>Amplitude of frication</td><td>0–80 dB</td><td>Noise excitation level (fricatives)</td></tr>
+    <tr><td><strong>AH</strong></td><td>Amplitude of aspiration</td><td>0–80 dB</td><td>Breath noise (aspirated stops, /h/)</td></tr>
+    <tr><td><strong>AVS</strong></td><td>Amplitude of sinusoidal voicing</td><td>0–80 dB</td><td>Sinusoidal component (optional)</td></tr>
+    <tr><td><strong>OQ</strong></td><td>Open quotient</td><td>0.3–0.7</td><td>Fraction of period glottis is open</td></tr>
+    <tr><td><strong>TL</strong></td><td>Spectral tilt</td><td>0–40 dB</td><td>Additional tilt for breathy voice</td></tr>
+    <tr><td><strong>FL</strong></td><td>Flutter</td><td>0–25%</td><td>Random F₀ variation (naturalness)</td></tr>
+    <tr><td><strong>DI</strong></td><td>Diplophonia</td><td>0–30%</td><td>Secondary glottal pulse (creaky voice)</td></tr>
+  </table>
+
+  <h3>4.4 Excitation Mixer</h3>
+  <p>
+    The synthesizer selects excitation based on phoneme type:
+  </p>
+
+  <table>
+    <tr><th>Phoneme Type</th><th>Excitation</th><th>Branch</th></tr>
+    <tr><td>Vowel</td><td>Voiced (glottal pulse train)</td><td>Cascade</td></tr>
+    <tr><td>Nasal (/m/, /n/)</td><td>Voiced + nasal zero</td><td>Cascade</td></tr>
+    <tr><td>Liquid (/l/, /r/)</td><td>Voiced</td><td>Cascade</td></tr>
+    <tr><td>Voiced fricative (/v/, /z/, /j/)</td><td>Voiced + noise (mixed)</td><td>Parallel</td></tr>
+    <tr><td>Unvoiced fricative (/f/, /s/, /ş/)</td><td>Noise only</td><td>Parallel</td></tr>
+    <tr><td>Voiced plosive (/b/, /d/, /g/)</td><td>Voiced → silence → burst noise</td><td>Parallel</td></tr>
+    <tr><td>Unvoiced plosive (/p/, /t/, /k/)</td><td>Silence → burst noise</td><td>Parallel</td></tr>
+    <tr><td>Approximant (/y/)</td><td>Voiced (low amplitude)</td><td>Cascade</td></tr>
+    <tr><td>Glottal (/h/)</td><td>Aspiration noise</td><td>Cascade</td></tr>
+  </table>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="digital">
+  <h2>5. Digital Implementation</h2>
+
+  <h3>5.1 Second-Order Digital Resonator</h3>
+  <p>
+    Each formant is implemented as a <strong>second-order IIR filter</strong> (digital resonator).
+    The transfer function of a single formant resonator in the z-domain is:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">H<sub>k</sub>(z) = 1 / (1 − 2e<sup>−πB<sub>k</sub>T</sup>cos(2πF<sub>k</sub>T)z<sup>−1</sup> + e<sup>−2πB<sub>k</sub>T</sup>z<sup>−2</sup>)</span>
+  </div>
+
+  <p>where <em>T</em> is the sampling period (1 / sample_rate). The coefficients are:</p>
+
+  <pre><code># Compute filter coefficients for a single formant resonator
+def resonator_coefficients(freq, bandwidth, sample_rate):
+    r = exp(-π * bandwidth / sample_rate)      # pole radius
+    θ = 2 * π * freq / sample_rate             # pole angle
+    b = [1.0]                                   # numerator (all-pole)
+    a = [1.0, -2 * r * cos(θ), r**2]           # denominator
+    return b, a</code></pre>
+
+  <p>
+    The resonator has a peak gain of approximately <code>1 / (1 − r²)</code> at resonance, so
+    amplitude normalization is applied to maintain consistent output levels across different
+    bandwidths.
+  </p>
+
+  <h3>5.2 Cascade Implementation</h3>
+  <p>
+    The cascade branch connects resonators by feeding the output of R<sub>k</sub> into R<sub>k+1</sub>:
+  </p>
+
+  <pre><code>def cascade_filter(signal, formants, sample_rate):
+    """Apply cascade of formant resonators to signal."""
+    output = signal
+    for freq, bw in formants:
+        b, a = resonator_coefficients(freq, bw, sample_rate)
+        output = lfilter(b, a, output)  # scipy.signal.lfilter
+    return output</code></pre>
+
+  <h3>5.3 Parallel Implementation</h3>
+  <p>
+    In the parallel configuration, each resonator receives the same input, and outputs are summed
+    with individual gains:
+  </p>
+
+  <pre><code>def parallel_filter(signal, formants, sample_rate):
+    """Apply parallel formant resonators with independent gains."""
+    output = zeros_like(signal)
+    for (freq, bw, gain) in formants:
+        b, a = resonator_coefficients(freq, bw, sample_rate)
+        output += gain * lfilter(b, a, signal)
+    return output</code></pre>
+
+  <h3>5.4 Glottal Pulse Generation</h3>
+  <p>
+    The voiced source is generated as a train of glottal pulses at the fundamental frequency F₀.
+    Each pulse is shaped using the polynomial model:
+  </p>
+
+  <pre><code>def generate_glottal_source(duration, f0, sample_rate, open_quotient=0.5):
+    """Generate a train of glottal pulses at fundamental frequency f0."""
+    n_samples = int(duration * sample_rate)
+    period_samples = int(sample_rate / f0)
+    open_samples = int(open_quotient * period_samples)
+
+    pulse = zeros(open_samples)
+    for i in range(open_samples):
+        t = i / open_samples
+        pulse[i] = 3 * t**2 - 2 * t**3   # polynomial glottal pulse
+
+    # Normalize and tile
+    pulse = pulse / max(abs(pulse))
+    full_pulse = zeros(period_samples)
+    full_pulse[:open_samples] = pulse
+
+    source = tile(full_pulse, n_samples // period_samples + 1)[:n_samples]
+    return source</code></pre>
+
+  <h3>5.5 Coarticulation: Formant Transitions</h3>
+  <p>
+    In natural speech, formants don't jump instantaneously between phonemes — they
+    <strong>transition smoothly</strong> over 30–100 ms. This is called <strong>coarticulation</strong>.
+    Our synthesizer interpolates formant frequencies and bandwidths between adjacent phonemes using
+    smoothstep (Hermite) interpolation:
+  </p>
+
+  <pre><code>def smoothstep(t):
+    """Smoothstep interpolation: 3t² − 2t³"""
+    t = clip(t, 0.0, 1.0)
+    return 3 * t**2 - 2 * t**3
+
+def interpolate_formants(prev, next, progress):
+    """Interpolate between two sets of formant parameters."""
+    t = smoothstep(progress)
+    return {
+        k: (1 - t) * prev[k] + t * next[k]
+        for k in prev
+    }</code></pre>
+
+  <h3>5.6 Amplitude Envelope (ADSR)</h3>
+  <p>
+    Each phoneme has an amplitude envelope to shape its onset and offset:
+  </p>
+  <ul>
+    <li><strong>Attack</strong>: 5–20 ms (rapid onset for plosives, gradual for vowels)</li>
+    <li><strong>Decay</strong>: brief (optional)</li>
+    <li><strong>Sustain</strong>: steady-state portion (majority of the phoneme)</li>
+    <li><strong>Release</strong>: 10–50 ms (gradual offset)</li>
+  </ul>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="turkish-phonology">
+  <h2>6. Turkish Phonology</h2>
+
+  <h3>6.1 Vowel Inventory</h3>
+  <p>
+    Turkish has <strong>8 vowel phonemes</strong>, organized in a symmetric 2×2×2 system:
+  </p>
+
+  <table>
+    <tr><th></th><th>Front</th><th>Back</th></tr>
+    <tr><td><strong>Unrounded</strong></td><td>/i/ <code>i</code><br>/e/ <code>e</code></td><td>/ɯ/ <code>ı</code><br>/a/ <code>a</code></td></tr>
+    <tr><td><strong>Rounded</strong></td><td>/y/ <code>ü</code><br>/ø/ <code>ö</code></td><td>/u/ <code>u</code><br>/o/ <code>o</code></td></tr>
+  </table>
+
+  <p>
+    The high vowels are /i/, /y/ (ü), /ɯ/ (ı), /u/. The low vowels are /e/, /ø/ (ö), /a/, /o/.
+    This three-dimensional organization (height × backness × rounding) drives Turkish
+    <strong>vowel harmony</strong>.
+  </p>
+
+  <h3>6.2 Vowel Harmony</h3>
+  <p>
+    Turkish vowel harmony constrains which vowels can appear together in a word:
+  </p>
+  <ul>
+    <li><strong>Front/back harmony</strong>: All vowels in a word must be either front (/i, e, y, ø/) or back (/ɯ, a, u, o/)</li>
+    <li><strong>Rounding harmony</strong>: High vowels must match the rounding of the preceding vowel</li>
+    <li><strong>Palatal harmony</strong>: Some suffixes have alternating forms (e.g., -de/-da "in")</li>
+  </ul>
+
+  <p>
+    From a synthesis perspective, vowel harmony means we can predict the formant space a speaker
+    occupies for a given utterance — the F₁–F₂ space shifts systematically based on the harmonic
+    class of the word.
+  </p>
+
+  <h3>6.3 Consonant Inventory</h3>
+
+  <table>
+    <tr><th>Class</th><th>Phonemes</th><th>Count</th></tr>
+    <tr><td><strong>Plosives</strong></td><td>/p/, /b/, /t/, /d/, /k/, /g/</td><td>6</td></tr>
+    <tr><td><strong>Affricates</strong></td><td>/tʃ/ (ç), /dʒ/ (c)</td><td>2</td></tr>
+    <tr><td><strong>Fricatives</strong></td><td>/f/, /v/, /s/, /z/, /ʃ/ (ş), /ʒ/ (j)</td><td>6</td></tr>
+    <tr><td><strong>Nasals</strong></td><td>/m/, /n/</td><td>2</td></tr>
+    <tr><td><strong>Liquids</strong></td><td>/l/, /ɾ/ (r)</td><td>2</td></tr>
+    <tr><td><strong>Approximant</strong></td><td>/j/ (y)</td><td>1</td></tr>
+    <tr><td><strong>Glottal</strong></td><td>/h/</td><td>1</td></tr>
+    <tr><td><strong>Soft g</strong></td><td>/ɰ/ (ğ) — lengthens preceding vowel</td><td>1</td></tr>
+  </table>
+
+  <p>
+    Turkish has 21 consonant phonemes. Notable features include:
+  </p>
+  <ul>
+    <li><strong>Voicing assimilation</strong>: obstruent clusters agree in voicing (e.g., /kitaptan/ → [kitaptan] "from the book")</li>
+    <li><strong>Final devoicing</strong>: voiced obstruents become voiceless word-finally (/reng/ → [renk] "color")</li>
+    <li><strong>/ğ/ (soft g)</strong>: between front vowels, realized as [j]; between back vowels, lengthens the preceding vowel with no consonant articulation</li>
+    <li><strong>/ɾ/ (r)</strong>: alveolar tap [ɾ] in most positions; can be devoiced word-finally</li>
+  </ul>
+
+  <h3>6.4 Grapheme-to-Phoneme Mapping</h3>
+  <p>
+    Turkish has a highly regular orthography. The mapping is nearly one-to-one:
+  </p>
+
+  <table>
+    <tr><th>Grapheme</th><th>IPA</th><th>Example</th></tr>
+    <tr><td>a</td><td>/a/</td><td>araba "car"</td></tr>
+    <tr><td>e</td><td>/e/</td><td>ev "house"</td></tr>
+    <tr><td>ı</td><td>/ɯ/</td><td>ışık "light"</td></tr>
+    <tr><td>i</td><td>/i/</td><td>iyi "good"</td></tr>
+    <tr><td>o</td><td>/o/</td><td>okul "school"</td></tr>
+    <tr><td>ö</td><td>/ø/</td><td>öz "self"</td></tr>
+    <tr><td>u</td><td>/u/</td><td>uzun "long"</td></tr>
+    <tr><td>ü</td><td>/y/</td><td>üzüm "grape"</td></tr>
+    <tr><td>ç</td><td>/tʃ/</td><td>çay "tea"</td></tr>
+    <tr><td>ş</td><td>/ʃ/</td><td>şeker "sugar"</td></tr>
+    <tr><td>ğ</td><td>/ɰ/</td><td>dağ "mountain"</td></tr>
+    <tr><td>c</td><td>/dʒ/</td><td>cam "glass"</td></tr>
+  </table>
+
+  <p class="callout callout-good">
+    <strong>Advantage for synthesis:</strong> Unlike English (where "ough" can be pronounced 6 different ways),
+    Turkish orthography is highly phonemic. This makes text-to-phoneme conversion trivial — we can
+    directly map each character to its phoneme with only a few exception rules (e.g., /ğ/, /l/
+    velarization before back vowels).
+  </p>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="formant-tables">
+  <h2>7. Formant Tables for Turkish</h2>
+
+  <h3>7.1 Vowel Formants (Default Values — Male Speaker)</h3>
+  <p>
+    These are the default formant frequencies for a typical adult male Turkish speaker.
+    <strong>All values can be overridden</strong> by loading a voice profile extracted from a
+    real recording. Values are based on acoustic analyses of Turkish vowels (Kılıç & Öğüt, 2004;
+    Yavuz & Balcı, 2011).
+  </p>
+
+  <table>
+    <tr><th>Vowel</th><th>IPA</th><th>F₁ (Hz)</th><th>F₂ (Hz)</th><th>F₃ (Hz)</th><th>F₄ (Hz)</th><th>B₁ (Hz)</th><th>B₂ (Hz)</th><th>B₃ (Hz)</th><th>Duration (ms)</th></tr>
+    <tr><td><strong>a</strong></td><td>/a/</td><td>750</td><td>1200</td><td>2450</td><td>3500</td><td>70</td><td>80</td><td>150</td><td>120</td></tr>
+    <tr><td><strong>e</strong></td><td>/e/</td><td>500</td><td>1800</td><td>2500</td><td>3600</td><td>60</td><td>90</td><td>150</td><td>110</td></tr>
+    <tr><td><strong>ı</strong></td><td>/ɯ/</td><td>400</td><td>1500</td><td>2350</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>100</td></tr>
+    <tr><td><strong>i</strong></td><td>/i/</td><td>300</td><td>2200</td><td>2800</td><td>3700</td><td>60</td><td>100</td><td>180</td><td>100</td></tr>
+    <tr><td><strong>o</strong></td><td>/o/</td><td>500</td><td>900</td><td>2400</td><td>3400</td><td>60</td><td>60</td><td>130</td><td>120</td></tr>
+    <tr><td><strong>ö</strong></td><td>/ø/</td><td>450</td><td>1550</td><td>2450</td><td>3500</td><td>50</td><td>90</td><td>140</td><td>110</td></tr>
+    <tr><td><strong>u</strong></td><td>/u/</td><td>350</td><td>800</td><td>2300</td><td>3300</td><td>50</td><td>50</td><td>120</td><td>110</td></tr>
+    <tr><td><strong>ü</strong></td><td>/y/</td><td>300</td><td>1800</td><td>2400</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>100</td></tr>
+  </table>
+
+  <h3>7.2 Vowel Space Visualization (F₁ vs F₂)</h3>
+
+  <div class="fig">
+    <svg viewBox="0 0 500 400" style="max-width:500px;">
+      <!-- Axes -->
+      <!-- F₁ axis (inverted, vertical) -->
+      <line x1="60" y1="50" x2="60" y2="350" stroke="#94a3b8" stroke-width="1.5"/>
+      <!-- F₂ axis (inverted, horizontal) -->
+      <line x1="60" y1="350" x2="460" y2="350" stroke="#94a3b8" stroke-width="1.5"/>
+
+      <!-- Axis labels -->
+      <text x="20" y="200" text-anchor="middle" font-size="11" fill="#64748b" transform="rotate(-90 20 200)">F₁ (Hz) →</text>
+      <text x="260" y="385" text-anchor="middle" font-size="11" fill="#64748b">F₂ (Hz) →</text>
+
+      <!-- F₁ tick marks (inverted: 200 at top, 800 at bottom) -->
+      <text x="50" y="70" text-anchor="end" font-size="9" fill="#94a3b8">200</text>
+      <line x1="55" y1="70" x2="60" y2="70" stroke="#94a3b8" stroke-width="1"/>
+      <text x="50" y="140" text-anchor="end" font-size="9" fill="#94a3b8">400</text>
+      <line x1="55" y1="140" x2="60" y2="140" stroke="#94a3b8" stroke-width="1"/>
+      <text x="50" y="210" text-anchor="end" font-size="9" fill="#94a3b8">600</text>
+      <line x1="55" y1="210" x2="60" y2="210" stroke="#94a3b8" stroke-width="1"/>
+      <text x="50" y="280" text-anchor="end" font-size="9" fill="#94a3b8">800</text>
+      <line x1="55" y1="280" x2="60" y2="280" stroke="#94a3b8" stroke-width="1"/>
+
+      <!-- F₂ tick marks (inverted: 2400 at left, 600 at right) -->
+      <text x="460" y="370" text-anchor="middle" font-size="9" fill="#94a3b8">600</text>
+      <line x1="460" y1="345" x2="460" y2="350" stroke="#94a3b8" stroke-width="1"/>
+      <text x="370" y="370" text-anchor="middle" font-size="9" fill="#94a3b8">1200</text>
+      <line x1="370" y1="345" x2="370" y2="350" stroke="#94a3b8" stroke-width="1"/>
+      <text x="280" y="370" text-anchor="middle" font-size="9" fill="#94a3b8">1800</text>
+      <line x1="280" y1="345" x2="280" y2="350" stroke="#94a3b8" stroke-width="1"/>
+      <text x="190" y="370" text-anchor="middle" font-size="9" fill="#94a3b8">2400</text>
+      <line x1="190" y1="345" x2="190" y2="350" stroke="#94a3b8" stroke-width="1"/>
+
+      <!-- Vowel points: F₁ inverted (800→top, 200→bottom), F₂ inverted (2400→left, 600→right) -->
+      <!-- Helper: x(F₂) = 60 + (2400-F₂)/1800 * 400, y(F₁) = 50 + (F₁-200)/600 * 300 -->
+
+      <!-- /i/: F1=300, F2=2200 → x=60+(2400-2200)/1800*400=104, y=50+(300-200)/600*300=100 -->
+      <circle cx="104" cy="100" r="14" fill="#2563eb" opacity="0.8"/>
+      <text x="104" y="104" text-anchor="middle" font-size="12" fill="white" font-weight="bold">i</text>
+
+      <!-- /ü/: F1=300, F2=1800 → x=60+(2400-1800)/1800*400=193, y=100 -->
+      <circle cx="193" cy="100" r="14" fill="#7c3aed" opacity="0.8"/>
+      <text x="193" y="104" text-anchor="middle" font-size="12" fill="white" font-weight="bold">ü</text>
+
+      <!-- /ı/: F1=400, F2=1500 → x=60+(900)/1800*400=260, y=50+(200)/600*300=150 -->
+      <circle cx="260" cy="150" r="14" fill="#0891b2" opacity="0.8"/>
+      <text x="260" y="154" text-anchor="middle" font-size="12" fill="white" font-weight="bold">ı</text>
+
+      <!-- /u/: F1=350, F2=800 → x=60+(1600)/1800*400=416, y=50+(150)/600*300=125 -->
+      <circle cx="416" cy="125" r="14" fill="#d946ef" opacity="0.8"/>
+      <text x="416" y="129" text-anchor="middle" font-size="12" fill="white" font-weight="bold">u</text>
+
+      <!-- /e/: F1=500, F2=1800 → x=193, y=50+(300)/600*300=200 -->
+      <circle cx="193" cy="200" r="14" fill="#f59e0b" opacity="0.8"/>
+      <text x="193" y="204" text-anchor="middle" font-size="12" fill="white" font-weight="bold">e</text>
+
+      <!-- /ö/: F1=450, F2=1550 → x=60+(850)/1800*400=249, y=50+(250)/600*300=175 -->
+      <circle cx="249" cy="175" r="14" fill="#ef4444" opacity="0.8"/>
+      <text x="249" y="179" text-anchor="middle" font-size="12" fill="white" font-weight="bold">ö</text>
+
+      <!-- /a/: F1=750, F2=1200 → x=60+(1200)/1800*400=327, y=50+(550)/600*300=325 -->
+      <circle cx="327" cy="325" r="14" fill="#84cc16" opacity="0.8"/>
+      <text x="327" y="329" text-anchor="middle" font-size="12" fill="white" font-weight="bold">a</text>
+
+      <!-- /o/: F1=500, F2=900 → x=60+(1500)/1800*400=393, y=200 -->
+      <circle cx="393" cy="200" r="14" fill="#14b8a6" opacity="0.8"/>
+      <text x="393" y="204" text-anchor="middle" font-size="12" fill="white" font-weight="bold">o</text>
+
+      <!-- Quadrants -->
+      <text x="140" y="45" text-anchor="middle" font-size="9" fill="#cbd5e1">High Front</text>
+      <text x="400" y="45" text-anchor="middle" font-size="9" fill="#cbd5e1">High Back</text>
+      <text x="140" y="348" text-anchor="middle" font-size="9" fill="#cbd5e1">Low Front</text>
+      <text x="400" y="348" text-anchor="middle" font-size="9" fill="#cbd5e1">Low Back</text>
+    </svg>
+    <div class="fig-caption">Figure 4: Turkish vowel space. F₁ (vertical axis, inverted) correlates with vowel height. F₂ (horizontal axis, inverted) correlates with frontness/backness.</div>
+  </div>
+
+  <h3>7.3 Consonant Parameters</h3>
+  <p>
+    Consonants are characterized by their excitation type, locus frequencies (formant targets at
+    the consonant-vowel boundary), and duration. The "locus" is the apparent origin of formant
+    transitions — the frequency formants appear to point toward during the consonant closure.
+  </p>
+
+  <table>
+    <tr><th>Consonant</th><th>Type</th><th>Excitation</th><th>F₂ Locus (Hz)</th><th>F₃ Locus (Hz)</th><th>Duration (ms)</th></tr>
+    <tr><td><strong>p</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>800</td><td>2200</td><td>Closure 60, burst 10</td></tr>
+    <tr><td><strong>b</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>800</td><td>2200</td><td>Closure 60, burst 10</td></tr>
+    <tr><td><strong>t</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>1800</td><td>2700</td><td>Closure 60, burst 15</td></tr>
+    <tr><td><strong>d</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>1800</td><td>2700</td><td>Closure 60, burst 15</td></tr>
+    <tr><td><strong>k</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>2000</td><td>2500</td><td>Closure 60, burst 20</td></tr>
+    <tr><td><strong>g</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>2000</td><td>2500</td><td>Closure 60, burst 20</td></tr>
+    <tr><td><strong>ç</strong></td><td>Unvoiced affricate</td><td>Silence → frication</td><td>2000</td><td>2700</td><td>Closure 50, fric 40</td></tr>
+    <tr><td><strong>c</strong></td><td>Voiced affricate</td><td>Voiced → frication</td><td>2000</td><td>2700</td><td>Closure 50, fric 40</td></tr>
+    <tr><td><strong>f</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1000</td><td>3000</td><td>100</td></tr>
+    <tr><td><strong>v</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1000</td><td>3000</td><td>90</td></tr>
+    <tr><td><strong>s</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1600</td><td>3500</td><td>120</td></tr>
+    <tr><td><strong>z</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1600</td><td>3500</td><td>110</td></tr>
+    <tr><td><strong>ş</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1800</td><td>3000</td><td>120</td></tr>
+    <tr><td><strong>j</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1800</td><td>3000</td><td>110</td></tr>
+    <tr><td><strong>m</strong></td><td>Nasal</td><td>Voiced + nasal zero</td><td>1200</td><td>2400</td><td>80</td></tr>
+    <tr><td><strong>n</strong></td><td>Nasal</td><td>Voiced + nasal zero</td><td>1600</td><td>2600</td><td>80</td></tr>
+    <tr><td><strong>l</strong></td><td>Liquid (lateral)</td><td>Voiced</td><td>1200</td><td>2700</td><td>70</td></tr>
+    <tr><td><strong>r</strong></td><td>Liquid (tap)</td><td>Voiced</td><td>1500</td><td>2300</td><td>30</td></tr>
+    <tr><td><strong>y</strong></td><td>Approximant</td><td>Voiced</td><td>2200</td><td>3000</td><td>60</td></tr>
+    <tr><td><strong>h</strong></td><td>Glottal fricative</td><td>Aspiration noise</td><td>—</td><td>—</td><td>80</td></tr>
+    <tr><td><strong>ğ</strong></td><td>Approximant/lengthening</td><td>Voiced (minimal)</td><td>—</td><td>—</td><td>Lengths vowel +50</td></tr>
+  </table>
+
+  <h3>7.4 Voice Profiles</h3>
+  <p>
+    The default formant values produce a generic-sounding voice. For realistic synthesis that
+    matches a specific speaker, create a <strong>voice profile</strong>:
+  </p>
+
+  <pre><code>{
+  "name": "custom_voice",
+  "speaker": "male",
+  "f0_mean": 120,
+  "f0_range": [80, 160],
+  "sample_rate": 22050,
+  "vowels": {
+    "a":  {"f1": 730, "f2": 1150, "f3": 2400, "f4": 3450, "b1": 75, "b2": 85, "b3": 160},
+    "e":  {"f1": 480, "f2": 1750, "f3": 2480, "f4": 3550, "b1": 65, "b2": 95, "b3": 155},
+    "ı":  {"f1": 390, "f2": 1480, "f3": 2320, "f4": 3380, "b1": 55, "b2": 85, "b3": 145},
+    "i":  {"f1": 290, "f2": 2150, "f3": 2750, "f4": 3650, "b1": 58, "b2": 105, "b3": 185},
+    "o":  {"f1": 490, "f2": 880,  "f3": 2380, "f4": 3380, "b1": 62, "b2": 65, "b3": 135},
+    "ö":  {"f1": 440, "f2": 1520, "f3": 2420, "f4": 3480, "b1": 52, "b2": 92, "b3": 145},
+    "u":  {"f1": 340, "f2": 780,  "f3": 2280, "f4": 3280, "b1": 52, "b2": 55, "b3": 125},
+    "ü":  {"f1": 295, "f2": 1780, "f3": 2380, "f4": 3380, "b1": 52, "b2": 85, "b3": 145}
+  },
+  "settings": {
+    "open_quotient": 0.50,
+    "spectral_tilt": 0,
+    "flutter": 0.02
+  }
+}</code></pre>
+
+  <p>
+    Voice profiles are generated automatically by the voice analyzer (Section 8) from recordings
+    of sustained vowels. The profile replaces default formant values, allowing the synthesizer
+    to mimic a specific human voice.
+  </p>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="lpc-analysis">
+  <h2>8. Voice Analysis &amp; Linear Predictive Coding</h2>
+
+  <h3>8.1 Overview</h3>
+  <p>
+    To extract formant frequencies from a recorded voice, we use <strong>Linear Predictive Coding
+    (LPC)</strong>. LPC models the vocal tract as an all-pole filter and estimates the filter
+    coefficients that best predict each speech sample from a linear combination of previous samples.
+    The poles of this filter correspond to formants.
+  </p>
+
+  <h3>8.2 Mathematical Foundation</h3>
+  <p>
+    In LPC, each speech sample <span class="formula">s[n]</span> is predicted as a weighted sum of
+    <em>p</em> previous samples:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">ŝ[n] = Σ<sub>k=1</sub><sup>p</sup> a<sub>k</sub> · s[n−k]</span>
+  </div>
+
+  <p>
+    The prediction error is <span class="formula">e[n] = s[n] − ŝ[n]</span>. The LPC coefficients
+    <span class="formula">a<sub>k</sub></span> are chosen to minimize the mean squared error
+    <span class="formula">E = Σ<sub>n</sub> e[n]²</span>. This leads to the
+    <strong>Yule-Walker equations</strong>, which can be solved efficiently using
+    <strong>Levinson-Durbin recursion</strong>.
+  </p>
+
+  <p>
+    The resulting all-pole filter has transfer function:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">H(z) = G / (1 − Σ<sub>k=1</sub><sup>p</sup> a<sub>k</sub>z<sup>−k</sup>)</span>
+  </div>
+
+  <p>
+    The <strong>poles</strong> of <em>H(z)</em> — the roots of the denominator polynomial — correspond
+    to formant frequencies. Each pair of complex-conjugate poles represents one formant:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">F<sub>k</sub> = (fs / 2π) · arg(z<sub>k</sub>)</span><br>
+    <span class="formula">B<sub>k</sub> = −(fs / π) · ln|z<sub>k</sub>|</span>
+  </div>
+
+  <p>where <span class="formula">z<sub>k</sub></span> is the pole in the z-plane and <em>fs</em> is the sampling rate.</p>
+
+  <h3>8.3 LPC Order Selection</h3>
+  <p>
+    The LPC order <em>p</em> determines how many poles the model can estimate. A rule of thumb:
+  </p>
+
+  <div style="text-align:center;margin:1rem 0;">
+    <span class="formula">p = fs / 1000 + 2</span> or <span class="formula">p = fs / 1000 + 4</span>
+  </div>
+
+  <table>
+    <tr><th>Sample Rate</th><th>Recommended Order <em>p</em></th><th>Max Formants Resolved</th></tr>
+    <tr><td>8 kHz</td><td>10–12</td><td>4–5</td></tr>
+    <tr><td>16 kHz</td><td>18–20</td><td>8–9</td></tr>
+    <tr><td>22.05 kHz</td><td>24–26</td><td>11–12</td></tr>
+    <tr><td>44.1 kHz</td><td>46–50</td><td>22–24</td></tr>
+  </table>
+
+  <p>
+    For formant extraction, we typically use <em>p</em> = 12–16 for 8–16 kHz speech, which resolves
+    6–8 poles (3–4 formant pairs). Extra poles model the glottal source and radiation, not actual
+    formants — these should be identified and discarded.
+  </p>
+
+  <h3>8.4 Analysis Pipeline</h3>
+  <p>The complete voice analysis pipeline:</p>
+
+  <pre><code># High-level analysis pipeline
+def analyze_voice(wav_file, vowels=['a','e','i','o','u']):
+    """
+    1. Load WAV file
+    2. Segment into vowels (manually or by energy threshold)
+    3. For each vowel segment:
+       a. Apply pre-emphasis filter (boost high frequencies)
+       b. Window with Hamming window (20-30 ms frames)
+       c. Compute LPC coefficients (Levinson-Durbin)
+       d. Find poles → compute F_k, B_k
+       e. Estimate F0 via autocorrelation or cepstrum
+       f. Reject spurious poles (bandwidth > 500 Hz, F < 90 Hz)
+    4. Average across frames for robust estimates
+    5. Output voice_profile.json
+    """</code></pre>
+
+  <h3>8.5 Practical Considerations</h3>
+  <ul>
+    <li><strong>Pre-emphasis</strong>: Apply filter <span class="formula">H(z) = 1 − 0.97z<sup>−1</sup></span>
+        to compensate for the −6 dB/oct spectral tilt and improve LPC estimation</li>
+    <li><strong>Window length</strong>: 20–30 ms (at least 2–3 pitch periods). Shorter windows lose
+        frequency resolution; longer windows smear formant transitions</li>
+    <li><strong>Pole selection</strong>: Not all LPC poles are formants. Reject poles with bandwidth
+        > 500 Hz (they model source/radiation) and poles with frequency < 90 Hz (F₀, not a formant)</li>
+    <li><strong>Recording quality</strong>: Use a quiet environment, close microphone (10–15 cm),
+        16-bit PCM, minimum 16 kHz sample rate</li>
+    <li><strong>Sustained vowels</strong>: Ask the speaker to hold each vowel for 2–3 seconds for
+        stable formant estimates</li>
+  </ul>
+
+  <div class="callout callout-warn">
+    <strong>Important:</strong> LPC works best on sustained vowels with stable formants. For
+    diphthongs and formant transitions, use frame-by-frame LPC analysis and track formant
+    trajectories.
+  </div>
+
+  <h3>8.6 Alternative Methods</h3>
+  <ul>
+    <li><strong>Cepstral analysis</strong>: Compute FFT → log magnitude → IFFT → cepstrum.
+        The low quefrency peak gives F₀; the high quefrency part (liftered) reveals the vocal
+        tract envelope, from which formants can be extracted by peak-picking</li>
+    <li><strong>Praat-style formant tracking</strong>: Use Burg's method for more robust LPC,
+        then track formants across frames using dynamic programming (continuity constraints)</li>
+    <li><strong>Deep learning</strong>: Models like DeepFormants can estimate formant frequencies
+        directly from spectrograms with high accuracy, even in running speech</li>
+  </ul>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="cli-usage">
+  <h2>9. CLI Usage</h2>
+
+  <h3>9.1 Installation</h3>
+  <pre><code># Clone and install with uv
+git clone https://github.com/user/formant-synthesis
+cd formant-synthesis
+uv sync
+
+# Verify installation
+uv run formant --help</code></pre>
+
+  <h3>9.2 Commands</h3>
+
+  <table>
+    <tr><th>Command</th><th>Description</th></tr>
+    <tr><td><code>formant synthesize TEXT [--profile PROFILE] [-o OUTPUT]</code></td><td>Synthesize Turkish text to WAV</td></tr>
+    <tr><td><code>formant analyze WAV_FILE [-o PROFILE.json]</code></td><td>Extract formants from a WAV recording</td></tr>
+    <tr><td><code>formant serve</code></td><td>Launch the Streamlit web interface</td></tr>
+    <tr><td><code>formant phonemes</code></td><td>List all Turkish phonemes and their parameters</td></tr>
+    <tr><td><code>formant test-vowels [--profile PROFILE] [-o OUTPUT]</code></td><td>Synthesize all 8 Turkish vowels as a test</td></tr>
+  </table>
+
+  <h3>9.3 Examples</h3>
+
+  <pre><code># Basic synthesis
+uv run formant synthesize "Merhaba dünya" -o hello.wav
+
+# Synthesize with a custom voice profile
+uv run formant synthesize "Merhaba dünya" --profile my_voice.json -o hello_myvoice.wav
+
+# Analyze a recording and create a voice profile
+uv run formant analyze recordings/my_vowels.wav -o my_voice.json
+
+# Synthesize all vowels for testing
+uv run formant test-vowels --profile my_voice.json -o test_vowels.wav
+
+# Launch the web UI
+uv run formant serve</code></pre>
+
+  <h3>9.4 Options</h3>
+  <table>
+    <tr><th>Option</th><th>Default</th><th>Description</th></tr>
+    <tr><td><code>--f0, --pitch</code></td><td>120 Hz</td><td>Fundamental frequency (Hz)</td></tr>
+    <tr><td><code>--speed</code></td><td>1.0</td><td>Speaking rate multiplier</td></tr>
+    <tr><td><code>--sample-rate</code></td><td>22050</td><td>Output sample rate (Hz)</td></tr>
+    <tr><td><code>--profile</code></td><td>—</td><td>Path to voice profile JSON</td></tr>
+    <tr><td><code>--output, -o</code></td><td>output.wav</td><td>Output WAV file path</td></tr>
+    <tr><td><code>--volume</code></td><td>0 dB</td><td>Output volume adjustment (dB)</td></tr>
+    <tr><td><code>--open-quotient</code></td><td>0.5</td><td>Glottal open quotient (0.3–0.7)</td></tr>
+    <tr><td><code>--flutter</code></td><td>0.02</td><td>Random F₀ variation (0–0.25)</td></tr>
+  </table>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="web-ui">
+  <h2>10. Web Interface (Streamlit)</h2>
+
+  <p>
+    The Streamlit web interface provides an interactive environment for experimenting with formant
+    synthesis without writing code. Launch it with:
+  </p>
+
+  <pre><code>uv run formant serve
+# or directly:
+uv run streamlit run src/streamlit_app.py</code></pre>
+
+  <h3>10.1 Interface Layout</h3>
+
+  <p>The Streamlit app has three tabs:</p>
+
+  <h4>Tab 1: Synthesize</h4>
+  <ul>
+    <li><strong>Text input</strong>: Type Turkish text to synthesize</li>
+    <li><strong>F₀ slider</strong>: Adjust pitch in real-time</li>
+    <li><strong>Speed control</strong>: Adjust speaking rate</li>
+    <li><strong>Voice selector</strong>: Choose from built-in profiles or upload custom</li>
+    <li><strong>Synthesize button</strong>: Generate and play audio</li>
+    <li><strong>Audio player</strong>: Play synthesized speech directly in browser</li>
+    <li><strong>Download button</strong>: Save as WAV file</li>
+    <li><strong>Spectrogram viewer</strong>: Display the spectrogram of synthesized audio</li>
+  </ul>
+
+  <h4>Tab 2: Formant Controls</h4>
+  <ul>
+    <li><strong>Vowel selector</strong>: Choose which vowel to adjust</li>
+    <li><strong>F₁–F₄ sliders</strong>: Adjust formant frequencies (200–4000 Hz)</li>
+    <li><strong>B₁–B₄ sliders</strong>: Adjust formant bandwidths (30–500 Hz)</li>
+    <li><strong>Voicing/frication mix</strong>: Adjust AV/AF balance</li>
+    <li><strong>Test button</strong>: Play the selected vowel with current settings</li>
+    <li><strong>Reset defaults</strong>: Revert to literature-based default values</li>
+  </ul>
+
+  <h4>Tab 3: Voice Profile</h4>
+  <ul>
+    <li><strong>Upload WAV</strong>: Upload a recording of sustained vowels</li>
+    <li><strong>Analyze button</strong>: Run LPC analysis to extract formants</li>
+    <li><strong>Results display</strong>: Show extracted F₀, F₁–F₄ for each vowel</li>
+    <li><strong>Save profile</strong>: Download as JSON for later use</li>
+    <li><strong>Apply profile</strong>: Load extracted formants into the synthesizer</li>
+    <li><strong>Vowel-by-vowel comparison</strong>: Compare extracted vs default formants</li>
+  </ul>
+
+  <h3>10.2 Keyboard Shortcuts</h3>
+  <table>
+    <tr><th>Key</th><th>Action</th></tr>
+    <tr><td><kbd>Ctrl+Enter</kbd></td><td>Synthesize</td></tr>
+    <tr><td><kbd>Space</kbd></td><td>Play/Pause audio</td></tr>
+    <tr><td><kbd>R</kbd></td><td>Reset formant sliders to defaults</td></tr>
+  </table>
+</section>
+
+<!-- ────────────────────────────────── -->
+<section id="references">
+  <h2>11. References</h2>
+
+  <h3>Formant Synthesis</h3>
+  <ol>
+    <li><strong>Klatt, D.H. (1980).</strong> "Software for a cascade/parallel formant synthesizer."
+      <em>Journal of the Acoustical Society of America</em>, 67(3), 971–995.
+      <br><small>The foundational paper describing the Klatt synthesizer architecture.</small></li>
+    <li><strong>Klatt, D.H. &amp; Klatt, L.C. (1990).</strong> "Analysis, synthesis, and perception
+      of voice quality variations among female and male talkers."
+      <em>JASA</em>, 87(2), 820–857.</li>
+    <li><strong>Fant, G. (1960).</strong> <em>Acoustic Theory of Speech Production.</em> Mouton, The Hague.
+      <br><small>The seminal work on source-filter theory and the acoustic tube model.</small></li>
+    <li><strong>Stevens, K.N. (1998).</strong> <em>Acoustic Phonetics.</em> MIT Press.
+      <br><small>Comprehensive treatment of speech acoustics, including perturbation theory.</small></li>
+  </ol>
+
+  <h3>Turkish Phonetics &amp; Formants</h3>
+  <ol start="5">
+    <li><strong>Kılıç, M.A. &amp; Öğüt, F. (2004).</strong> "Türkçe ünlülerin formant frekans
+      değerleri." <em>Dilbilim Araştırmaları</em>, 15, 155–174.
+      <br><small>Formant frequency measurements for Turkish vowels (male and female speakers).</small></li>
+    <li><strong>Yavuz, H. &amp; Balcı, A. (2011).</strong> <em>Turkish Phonetics and Phonology.</em>
+      Anadolu University Press.</li>
+    <li><strong>Zimmer, K. &amp; Orgun, O. (1999).</strong> "Turkish." In <em>Handbook of the
+      International Phonetic Association</em>, Cambridge University Press, pp. 154–158.</li>
+  </ol>
+
+  <h3>Linear Predictive Coding</h3>
+  <ol start="8">
+    <li><strong>Makhoul, J. (1975).</strong> "Linear prediction: A tutorial review."
+      <em>Proceedings of the IEEE</em>, 63(4), 561–580.
+      <br><small>The classic tutorial on LPC theory and applications.</small></li>
+    <li><strong>Markel, J.D. &amp; Gray, A.H. (1976).</strong> <em>Linear Prediction of Speech.</em>
+      Springer-Verlag.</li>
+    <li><strong>Rabiner, L.R. &amp; Schafer, R.W. (1978).</strong> <em>Digital Processing of
+      Speech Signals.</em> Prentice-Hall.</li>
+  </ol>
+
+  <h3>Tools &amp; Software</h3>
+  <ol start="11">
+    <li><strong>Praat</strong> — <a href="https://www.fon.hum.uva.nl/praat/">https://www.fon.hum.uva.nl/praat/</a>
+      <br><small>Industry-standard tool for phonetic analysis. Includes Burg LPC formant tracking.</small></li>
+    <li><strong>KLSYN88</strong> — The original Klatt synthesizer implementation in C, available
+      from the MIT Speech Communication Group archives.</li>
+    <li><strong>World Synthesizer</strong> — <a href="https://github.com/mmorise/World">https://github.com/mmorise/World</a>
+      <br><small>Modern open-source vocoder/synthesizer. Useful comparison point for quality.</small></li>
+  </ol>
+</section>
+
+</main>
+
+</body>
+</html>
