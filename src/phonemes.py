@@ -303,6 +303,13 @@ def load_voice_profile(path: str) -> dict:
     return profile
 
 
+def save_voice_profile(profile: dict, path: str):
+    """Save a voice profile to a JSON file."""
+    import json
+    with open(path, "w") as f:
+        json.dump(profile, f, indent=2, ensure_ascii=False)
+
+
 def apply_voice_profile(profile: dict) -> dict[str, dict]:
     """Merge a voice profile into the phoneme database.
 
