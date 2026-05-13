@@ -191,6 +191,12 @@ class FormantSynthesizer:
             open_quotient: Glottal open quotient (default 0.5)
         """
         ptype = params.get("type", "vowel")
+        n_samples = int(duration * self.sample_rate)
+
+        # Silence — return zeros
+        if ptype == "silence":
+            return np.zeros(n_samples, dtype=np.float32)
+
         f0 = params.get("f0", 120.0)
         av = params.get("av", 0.7)
         af = params.get("af", 0.0)
@@ -214,8 +220,6 @@ class FormantSynthesizer:
         cascade_formants = list(zip(formant_freqs, formant_bws))
         # Build parallel formant list (freq, bw, gain)
         parallel_formants = [(f, bw, 0.25) for f, bw in cascade_formants]
-
-        n_samples = int(duration * self.sample_rate)
 
         if ptype in ("vowel", "liquid", "approximant", "nasal"):
             # Cascade: voiced excitation → resonators → radiation
