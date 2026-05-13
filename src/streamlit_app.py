@@ -5,27 +5,24 @@ Launch with: uv run formant serve
 
 import io
 import json
-import tempfile
-from pathlib import Path
 
 import numpy as np
 import streamlit as st
 
-from .audio_utils import (
+from src.audio_utils import (
     normalize,
     spectrogram_to_bytes,
     write_wav,
 )
-from .formant_synthesizer import FormantSynthesizer
-from .phonemes import (
+from src.formant_synthesizer import FormantSynthesizer
+from src.phonemes import (
     VOWELS,
-    ALL_PHONEMES,
     apply_voice_profile,
     build_phoneme_params,
     generate_default_profile,
     load_voice_profile,
 )
-from .sentence_builder import text_to_audio
+from src.sentence_builder import text_to_audio
 
 # ── Page config ────────────────────────────────────────────────────
 st.set_page_config(
