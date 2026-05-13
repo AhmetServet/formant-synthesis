@@ -85,7 +85,7 @@ with st.sidebar:
     )
     st.session_state["transition_ms"] = st.slider(
         "Transition (ms)", min_value=10, max_value=150,
-        value=50, step=10,
+        value=30, step=10,
         help="Cross-fade duration between phonemes."
     )
 

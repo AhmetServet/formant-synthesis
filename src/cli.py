@@ -32,7 +32,7 @@ def main():
     synth_parser.add_argument("--f0", "--pitch", type=float, default=120, help="Fundamental frequency in Hz (default: 120)")
     synth_parser.add_argument("--speed", type=float, default=1.0, help="Speaking rate multiplier (default: 1.0)")
     synth_parser.add_argument("--sample-rate", type=int, default=22050, help="Output sample rate in Hz (default: 22050)")
-    synth_parser.add_argument("--transition-ms", type=float, default=50, help="Cross-fade duration between phonemes in ms (default: 50)")
+    synth_parser.add_argument("--transition-ms", type=float, default=35, help="Cross-fade duration between phonemes in ms (default: 35)")
     synth_parser.add_argument("--open-quotient", type=float, default=0.5, help="Glottal open quotient 0.3–0.7 (default: 0.5)")
     synth_parser.add_argument("--flutter", type=float, default=0.02, help="Random F0 variation 0–0.25 (default: 0.02)")
     synth_parser.add_argument("--spectrogram", action="store_true", help="Save a spectrogram image alongside the WAV")
