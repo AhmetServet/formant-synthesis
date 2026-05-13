@@ -1,6 +1,7 @@
 """CLI entry point for Formant Synthesis."""
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -27,7 +28,7 @@ def main():
     # ── synthesize ─────────────────────────────────────────────────
     synth_parser = sub.add_parser("synthesize", help="Synthesize Turkish text to WAV")
     synth_parser.add_argument("text", help="Turkish text to synthesize")
-    synth_parser.add_argument("-o", "--output", default="output.wav", help="Output WAV file (default: output.wav)")
+    synth_parser.add_argument("-o", "--output", default="obj/output.wav", help="Output WAV file (default: obj/output.wav)")
     synth_parser.add_argument("--f0", "--pitch", type=float, default=120, help="Fundamental frequency in Hz (default: 120)")
     synth_parser.add_argument("--speed", type=float, default=1.0, help="Speaking rate multiplier (default: 1.0)")
     synth_parser.add_argument("--sample-rate", type=int, default=22050, help="Output sample rate in Hz (default: 22050)")
@@ -40,7 +41,7 @@ def main():
 
     # ── test-vowels ────────────────────────────────────────────────
     test_parser = sub.add_parser("test-vowels", help="Synthesize all 8 Turkish vowels as a test")
-    test_parser.add_argument("-o", "--output", default="test_vowels.wav", help="Output WAV file")
+    test_parser.add_argument("-o", "--output", default="obj/test_vowels.wav", help="Output WAV file")
     test_parser.add_argument("--f0", "--pitch", type=float, default=120, help="Fundamental frequency in Hz")
     test_parser.add_argument("--sample-rate", type=int, default=22050)
     test_parser.add_argument("--open-quotient", type=float, default=0.5)
@@ -52,7 +53,7 @@ def main():
 
     # ── default-profile ────────────────────────────────────────────
     prof_parser = sub.add_parser("default-profile", help="Generate and save the default voice profile")
-    prof_parser.add_argument("-o", "--output", default="default_profile.json", help="Output JSON file")
+    prof_parser.add_argument("-o", "--output", default="obj/default_profile.json", help="Output JSON file")
 
     # ── serve ──────────────────────────────────────────────────────
     sub.add_parser("serve", help="Launch the Streamlit web interface")
@@ -83,6 +84,7 @@ def main():
 
 def _cmd_synthesize(args):
     """Synthesize Turkish text to WAV."""
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     synth = FormantSynthesizer(sample_rate=args.sample_rate)
 
     overrides = {
@@ -132,6 +134,7 @@ def _cmd_synthesize(args):
 
 def _cmd_test_vowels(args):
     """Synthesize all 8 Turkish vowels sequentially."""
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     synth = FormantSynthesizer(sample_rate=args.sample_rate)
     vowels = ["a", "e", "ı", "i", "o", "ö", "u", "ü"]
 
@@ -185,6 +188,7 @@ def _cmd_phonemes():
 
 def _cmd_default_profile(args):
     """Generate and save the default voice profile JSON."""
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     profile = generate_default_profile()
     save_profile(profile, args.output)
     print(f"Default voice profile saved to {args.output}")

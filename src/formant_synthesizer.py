@@ -87,15 +87,22 @@ class FormantSynthesizer:
 
     def apply_resonator(
         self, signal: np.ndarray, freq: float, bandwidth: float,
-        gain: float = 1.0,
+        gain: float = 1.0, normalize: bool = False,
     ) -> np.ndarray:
-        """Filter signal through a single formant resonator."""
+        """Filter signal through a single formant resonator.
+
+        Args:
+            normalize: If True, compensate for peak resonance gain (1−r²)
+                       so each resonator has unity gain at its center frequency.
+                       Used in parallel branch; skipped in cascade.
+        """
         b, a = self._resonator_coefficients(freq, bandwidth, self.sample_rate)
         output = lfilter(b, a, signal)
-        # Normalize by peak gain ~ 1/(1−r²) to keep amplitude consistent
-        r = np.exp(-np.pi * bandwidth / self.sample_rate)
-        norm = (1.0 - r ** 2) if r < 1.0 else 1.0
-        return gain * norm * output.astype(np.float32)
+        if normalize:
+            r = np.exp(-np.pi * bandwidth / self.sample_rate)
+            norm = (1.0 - r ** 2) if r < 1.0 else 1.0
+            output = norm * output
+        return gain * output.astype(np.float32)
 
     # ═══════════════════════════════════════════════════════════════
     # Cascade branch (vowels, sonorants)
@@ -104,15 +111,14 @@ class FormantSynthesizer:
     def cascade_branch(
         self, source: np.ndarray, formants: list[tuple[float, float]],
     ) -> np.ndarray:
-        """Connect formant resonators in series.
+        """Connect formant resonators in series (no per-stage normalization).
 
-        Args:
-            source: Excitation signal (glottal pulse train or noise).
-            formants: List of (freq_hz, bandwidth_hz) tuples for F1-F4.
+        The natural cascade produces the correct spectral tilt for vowels
+        without needing explicit amplitude control per formant.
         """
         signal = source.copy()
         for freq, bw in formants:
-            signal = self.apply_resonator(signal, freq, bw)
+            signal = self.apply_resonator(signal, freq, bw, normalize=False)
         return signal
 
     # ═══════════════════════════════════════════════════════════════
@@ -125,13 +131,12 @@ class FormantSynthesizer:
     ) -> np.ndarray:
         """Connect formant resonators in parallel with independent gains.
 
-        Args:
-            source: Excitation signal.
-            formants: List of (freq_hz, bandwidth_hz, amplitude_gain) tuples.
+        Each resonator is normalized to unity at its center frequency
+        so gains directly control the relative amplitude of each formant.
         """
         output = np.zeros_like(source, dtype=np.float32)
         for freq, bw, gain in formants:
-            output += self.apply_resonator(source, freq, bw, gain)
+            output += self.apply_resonator(source, freq, bw, gain, normalize=True)
         return output
 
     # ═══════════════════════════════════════════════════════════════
@@ -226,6 +231,10 @@ class FormantSynthesizer:
             source = self.glottal_source(duration, f0, oq)
             output = self.cascade_branch(source, cascade_formants)
             output = self.radiation_filter(output)
+            # Normalize output level — cascade can have large gain at formant peaks
+            output_rms = float(np.sqrt(np.mean(output ** 2)))
+            if output_rms > 1e-10:
+                output = output * (0.3 / output_rms)
 
         elif ptype == "fricative":
             if af > 0 and av > 0:
@@ -239,6 +248,9 @@ class FormantSynthesizer:
                 source = av * self.glottal_source(duration, f0, oq)
             output = self.parallel_branch(source, parallel_formants)
             output = self.radiation_filter(output)
+            output_rms = float(np.sqrt(np.mean(output ** 2)))
+            if output_rms > 1e-10:
+                output = output * (0.25 / output_rms)
 
         elif ptype == "plosive":
             # Plosive: brief silence (closure) → burst → formant transitions

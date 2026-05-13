@@ -1,7 +1,9 @@
 """Audio utilities — WAV I/O, normalization, spectrogram generation."""
 
 from io import BytesIO
+import os
 from pathlib import Path
+import tempfile
 
 import numpy as np
 import matplotlib
@@ -30,12 +32,25 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     return data.astype(np.float32), sample_rate
 
 
-def write_wav(path: str | Path, samples: np.ndarray, sample_rate: int):
-    """Write float32 samples to a 16-bit WAV file."""
+def write_wav(path, samples: np.ndarray, sample_rate: int):
+    """Write float32 samples to a 16-bit WAV file or file-like object."""
     samples = np.asarray(samples, dtype=np.float32)
     samples = np.clip(samples, -1.0, 1.0)
     int_samples = (samples * 32767.0).astype(np.int16)
-    wavfile.write(str(path), sample_rate, int_samples)
+
+    if hasattr(path, "write"):
+        # File-like object (e.g. BytesIO) — write via temp file
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            wavfile.write(tmp_path, sample_rate, int_samples)
+            with open(tmp_path, "rb") as f:
+                path.write(f.read())
+        finally:
+            os.unlink(tmp_path)
+    else:
+        os.makedirs(os.path.dirname(str(path)) or ".", exist_ok=True)
+        wavfile.write(str(path), sample_rate, int_samples)
 
 
 # ═══════════════════════════════════════════════════════════════════

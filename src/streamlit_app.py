@@ -5,11 +5,13 @@ Launch with: uv run formant serve
 
 import io
 import json
+import tempfile
+from pathlib import Path
 
 import numpy as np
 import streamlit as st
 
-from src.audio_utils import (
+from audio_utils import (
     normalize,
     spectrogram_to_bytes,
     write_wav,
@@ -17,6 +19,7 @@ from src.audio_utils import (
 from src.formant_synthesizer import FormantSynthesizer
 from src.phonemes import (
     VOWELS,
+    ALL_PHONEMES,
     apply_voice_profile,
     build_phoneme_params,
     generate_default_profile,
@@ -224,7 +227,7 @@ with tab1:
             st.download_button(
                 "💾 Download WAV",
                 data=wav_bytes,
-                file_name="formant_output.wav",
+                file_name="obj/formant_output.wav",
                 mime="audio/wav",
                 use_container_width=True,
             )
@@ -358,7 +361,7 @@ with tab3:
             st.download_button(
                 "💾 Download default_profile.json",
                 data=profile_json,
-                file_name="default_profile.json",
+                file_name="obj/default_profile.json",
                 mime="application/json",
                 use_container_width=True,
             )

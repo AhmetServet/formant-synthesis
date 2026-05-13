@@ -22,4 +22,4 @@ Thumbs.db
 # Streamlit
 .streamlit/secrets.toml
 
-docs/
+obj/
