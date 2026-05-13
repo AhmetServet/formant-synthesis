@@ -231,14 +231,12 @@ class FormantSynthesizer:
             source = self.glottal_source(duration, f0, oq)
             output = self.cascade_branch(source, cascade_formants)
             output = self.radiation_filter(output)
-            # Normalize output level — cascade can have large gain at formant peaks
             output_rms = float(np.sqrt(np.mean(output ** 2)))
             if output_rms > 1e-10:
-                output = output * (0.3 / output_rms)
+                output = output * (av * 0.3 / output_rms)
 
         elif ptype == "fricative":
             if af > 0 and av > 0:
-                # Voiced fricative: mixed excitation → parallel
                 voiced = self.glottal_source(duration, f0, oq)
                 noise = self.noise_source(duration)
                 source = av * voiced + af * noise
@@ -250,44 +248,56 @@ class FormantSynthesizer:
             output = self.radiation_filter(output)
             output_rms = float(np.sqrt(np.mean(output ** 2)))
             if output_rms > 1e-10:
-                output = output * (0.25 / output_rms)
+                output = output * (0.2 / output_rms)
 
         elif ptype == "plosive":
             # Plosive: brief silence (closure) → burst → formant transitions
             burst_ms = min(15.0, duration * 1000 * 0.3)
-            closure_ms = duration * 1000 * 0.4
-            closure_samples = int(closure_ms / 1000.0 * self.sample_rate)
+            closure_fraction = 0.35
+            closure_samples = int(duration * 1000 * closure_fraction / 1000.0 * self.sample_rate)
             output = np.zeros(n_samples, dtype=np.float32)
             burst_start = closure_samples
             burst_len = int(burst_ms / 1000.0 * self.sample_rate)
             if burst_start + burst_len <= n_samples and burst_len > 0:
                 burst_noise = self.noise_source(burst_ms / 1000.0)
                 burst_output = self.parallel_branch(burst_noise, parallel_formants)
+                burst_rms = float(np.sqrt(np.mean(burst_output ** 2)))
+                if burst_rms > 1e-10:
+                    burst_output = burst_output * (max(af, 0.4) * 0.5 / burst_rms)
                 output[burst_start : burst_start + burst_len] = burst_output[:burst_len]
-            # If voiced plosive, add low-amplitude voicing during closure
+            # If voiced plosive, add voicing during closure and after burst
             if av > 0 and params.get("voiced", False):
-                voicing = av * 0.3 * self.glottal_source(duration, f0, oq)
+                voicing = self.glottal_source(duration, f0, oq)
                 voiced_out = self.cascade_branch(voicing, cascade_formants)
-                output = output + 0.2 * voiced_out
+                voiced_rms = float(np.sqrt(np.mean(voiced_out ** 2)))
+                if voiced_rms > 1e-10:
+                    voiced_out = voiced_out * (av * 0.15 / voiced_rms)
+                output = output + voiced_out
             output = self.radiation_filter(output)
 
         elif ptype == "glottal":
             # /h/ — aspiration noise through cascade
-            source = max(ah, 0.3) * self.noise_source(duration)
+            source = self.noise_source(duration)
             output = self.cascade_branch(source, cascade_formants)
             output = self.radiation_filter(output)
+            output_rms = float(np.sqrt(np.mean(output ** 2)))
+            if output_rms > 1e-10:
+                output = output * (max(ah, 0.2) * 0.35 / output_rms)
 
         else:
             # Fallback: treat as vowel
             source = self.glottal_source(duration, f0, oq)
             output = self.cascade_branch(source, cascade_formants)
             output = self.radiation_filter(output)
+            output_rms = float(np.sqrt(np.mean(output ** 2)))
+            if output_rms > 1e-10:
+                output = output * (0.2 / output_rms)
 
         # Apply amplitude envelope
         attack = params.get("attack_ms", 10.0)
         release = params.get("release_ms", 30.0)
         envelope = self.amplitude_envelope(n_samples, attack, release, self.sample_rate)
-        output = output * envelope * (av + af + ah)
+        output = output * envelope
 
         return output.astype(np.float32)
 
