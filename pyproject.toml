@@ -1,0 +1,20 @@
+[project]
+name = "formant-synthesis"
+version = "0.1.0"
+description = "Formant synthesis for Turkish language — Klatt-style synthesizer with voice profile analysis"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.9",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "streamlit>=1.35",
+]
+
+[project.scripts]
+formant = "src.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
