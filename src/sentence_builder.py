@@ -45,6 +45,7 @@ def text_to_phonemes(
     f0: float = 120.0,
     speed: float = 1.0,
     word_pause_ms: float = 80.0,
+    profile_phonemes: dict[str, dict] | None = None,
     **overrides,
 ) -> list[dict]:
     """Convert Turkish text to a list of phoneme parameter dicts.
@@ -54,6 +55,8 @@ def text_to_phonemes(
         f0: Fundamental frequency in Hz (pitch).
         speed: Speaking rate multiplier (1.0 = normal, 0.5 = slow, 2.0 = fast).
         word_pause_ms: Pause duration between words in milliseconds.
+        profile_phonemes: Optional dict mapping chars to formant overrides
+                          (from a voice profile). Applied per-phoneme.
         **overrides: Additional parameter overrides applied to all phonemes.
 
     Returns:
@@ -98,9 +101,19 @@ def text_to_phonemes(
         # ── Standard phoneme lookup ──────────
         phoneme = build_phoneme_params(ch.lower(), f0=f0, **overrides)
         if phoneme:
+            # Apply voice-profile overrides for this specific character
+            if profile_phonemes and ch.lower() in profile_phonemes:
+                for k in ("f1", "f2", "f3", "f4", "b1", "b2", "b3", "b4"):
+                    if k in profile_phonemes[ch.lower()]:
+                        phoneme[k] = profile_phonemes[ch.lower()][k]
             # Adjust duration for speed
             if "duration_ms" in phoneme:
                 phoneme["duration_ms"] = max(15, phoneme["duration_ms"] / speed)
+            # Insert closure silence before plosives (stop burst needs a silence gap)
+            if phoneme.get("type") == "plosive":
+                closure_ms = 120.0 / speed
+                phonemes.append(_closure_silence(closure_ms,
+                    voiced=phoneme.get("voiced", False)))
             phonemes.append(phoneme)
         i += 1
 
@@ -114,6 +127,7 @@ def text_to_audio(
     speed: float = 1.0,
     transition_ms: float = 50.0,
     word_pause_ms: float = 80.0,
+    profile_phonemes: dict[str, dict] | None = None,
     **overrides,
 ) -> tuple[list[dict], "np.ndarray"]:  # noqa: F821
     """Full pipeline: text → phoneme sequence → synthesized audio.
@@ -125,13 +139,16 @@ def text_to_audio(
         speed: Speaking rate multiplier.
         transition_ms: Cross-fade duration between phonemes.
         word_pause_ms: Pause between words (ms).
+        profile_phonemes: Optional per-character formant overrides from voice profile.
         **overrides: Passed to text_to_phonemes.
 
     Returns:
         (phoneme_list, audio_samples) tuple.
     """
     phonemes = text_to_phonemes(text, f0=f0, speed=speed,
-                                word_pause_ms=word_pause_ms, **overrides)
+                                word_pause_ms=word_pause_ms,
+                                profile_phonemes=profile_phonemes,
+                                **overrides)
     audio = synthesizer.synthesize_sequence(phonemes, transition_ms=transition_ms)
     return phonemes, audio
 
@@ -150,6 +167,34 @@ def _silence_phoneme(duration_ms: float) -> dict:
         "duration_ms": max(10, duration_ms),
         "attack_ms": int(max(5, duration_ms * 0.3)),
         "release_ms": int(max(5, duration_ms * 0.3)),
+    }
+
+
+def _closure_silence(duration_ms: float, voiced: bool = False) -> dict:
+    """Create closure silence before a plosive.
+    
+    Unvoiced: complete silence.
+    Voiced: very low-amplitude buzz (vocal folds continue vibrating).
+    """
+    if voiced:
+        return {
+            "type": "closure",
+            "f1": 200, "f2": 1200, "f3": 2400, "f4": 3400,
+            "b1": 500, "b2": 500, "b3": 500, "b4": 500,
+            "av": 0.08, "af": 0.0, "ah": 0.0,
+            "f0": 100,
+            "duration_ms": max(10, duration_ms),
+            "attack_ms": 5,
+            "release_ms": 10,
+        }
+    return {
+        "type": "silence",
+        "f0": 0, "f1": 0, "f2": 0, "f3": 0, "f4": 0,
+        "b1": 500, "b2": 500, "b3": 500, "b4": 500,
+        "av": 0.0, "af": 0.0, "ah": 0.0,
+        "duration_ms": max(10, duration_ms),
+        "attack_ms": 5,
+        "release_ms": 10,
     }
 
 

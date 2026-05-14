@@ -19,8 +19,6 @@ from audio_utils import (
 from src.formant_synthesizer import FormantSynthesizer
 from src.phonemes import (
     VOWELS,
-    ALL_PHONEMES,
-    apply_voice_profile,
     build_phoneme_params,
     generate_default_profile,
     load_voice_profile,
@@ -119,17 +117,23 @@ def _render_vowel_space_plot():
 
     rows = []
     for char in VOWELS:
-        if st.session_state.get("profile") and "vowels" in st.session_state["profile"]:
-            pv = st.session_state["profile"]["vowels"].get(char, {})
-        else:
+        # Read from current slider state if available, else from defaults
+        vals = {}
+        for k in ("f1", "f2", "f3", "f4", "b1", "b2", "b3", "b4"):
+            sk = f"{k}_{char}"
+            if sk in st.session_state:
+                vals[k] = st.session_state[sk]
+        if not vals:
+            base = build_phoneme_params(char)
             pv = {}
-        params = build_phoneme_params(char)
-        for k in pv:
-            params[k] = pv[k]
+            if st.session_state.get("profile") and "vowels" in st.session_state["profile"]:
+                pv = st.session_state["profile"]["vowels"].get(char, {})
+            for k in ("f1", "f2"):
+                vals[k] = int(pv.get(k, base.get(k, 0)))
         rows.append({
             "vowel": char,
-            "F1": params.get("f1", 500),
-            "F2": params.get("f2", 1500),
+            "F1": vals.get("f1", 500),
+            "F2": vals.get("f2", 1500),
         })
 
     df = pd.DataFrame(rows)
@@ -164,7 +168,7 @@ with tab1:
     with col1:
         text_input = st.text_input(
             "Enter Turkish text",
-            value="Merhaba dünya",
+            value="Pijamalı hasta yağız şoföre çabucak güvendi",
             placeholder="Type Turkish text here...",
             key="text_input",
         )
@@ -179,25 +183,24 @@ with tab1:
         with st.spinner("Synthesizing..."):
             synth = FormantSynthesizer(sample_rate=st.session_state["sample_rate"])
 
-            # Build override params from profile if loaded
             overrides = {
                 "open_quotient": st.session_state["open_quotient"],
             }
+            profile_phonemes = None
+            f0 = st.session_state["f0"]
 
-            if st.session_state["profile"]:
+            if st.session_state.get("profile"):
                 profile = st.session_state["profile"]
-                merged = apply_voice_profile(profile)
-                # Use profile formant values by passing a merged lookup
-                overrides["profile_phonemes"] = merged
-                f0 = profile.get("f0_mean", st.session_state["f0"])
-            else:
-                f0 = st.session_state["f0"]
+                profile_phonemes = profile.get("vowels", None)
+                if profile.get("f0_mean"):
+                    f0 = profile["f0_mean"]
 
             _, audio = text_to_audio(
                 text_input, synth,
                 f0=f0,
                 speed=st.session_state["speed"],
                 transition_ms=st.session_state["transition_ms"],
+                profile_phonemes=profile_phonemes,
                 **overrides,
             )
 
@@ -255,28 +258,29 @@ with tab2:
     )
 
     if vowel_choice:
-        base_params = build_phoneme_params(vowel_choice)
-        # Override with profile values if loaded
-        if st.session_state["profile"] and "vowels" in st.session_state["profile"]:
+        base = build_phoneme_params(vowel_choice)
+        pv = {}
+        if st.session_state.get("profile") and "vowels" in st.session_state["profile"]:
             pv = st.session_state["profile"]["vowels"].get(vowel_choice, {})
-            for k in pv:
-                base_params[k] = pv[k]
+
+        def _default(k):
+            return int(pv.get(k, base.get(k, 0)))
 
         col1, col2 = st.columns(2)
 
         with col1:
             st.markdown("**Formant Frequencies (Hz)**")
-            f1 = st.slider("F₁", 150, 1200, value=int(base_params.get("f1", 500)), key="ctl_f1")
-            f2 = st.slider("F₂", 500, 3000, value=int(base_params.get("f2", 1500)), key="ctl_f2")
-            f3 = st.slider("F₃", 1500, 4500, value=int(base_params.get("f3", 2500)), key="ctl_f3")
-            f4 = st.slider("F₄", 2500, 5500, value=int(base_params.get("f4", 3500)), key="ctl_f4")
+            f1 = st.slider("F₁", 150, 1200, value=_default("f1"), key=f"f1_{vowel_choice}")
+            f2 = st.slider("F₂", 500, 3000, value=_default("f2"), key=f"f2_{vowel_choice}")
+            f3 = st.slider("F₃", 1500, 4500, value=_default("f3"), key=f"f3_{vowel_choice}")
+            f4 = st.slider("F₄", 2500, 5500, value=_default("f4"), key=f"f4_{vowel_choice}")
 
         with col2:
             st.markdown("**Formant Bandwidths (Hz)**")
-            b1 = st.slider("B₁", 20, 500, value=int(base_params.get("b1", 60)), key="ctl_b1")
-            b2 = st.slider("B₂", 20, 500, value=int(base_params.get("b2", 80)), key="ctl_b2")
-            b3 = st.slider("B₃", 50, 700, value=int(base_params.get("b3", 150)), key="ctl_b3")
-            b4 = st.slider("B₄", 50, 700, value=int(base_params.get("b4", 200)), key="ctl_b4")
+            b1 = st.slider("B₁", 20, 500, value=_default("b1"), key=f"b1_{vowel_choice}")
+            b2 = st.slider("B₂", 20, 500, value=_default("b2"), key=f"b2_{vowel_choice}")
+            b3 = st.slider("B₃", 50, 700, value=_default("b3"), key=f"b3_{vowel_choice}")
+            b4 = st.slider("B₄", 50, 700, value=_default("b4"), key=f"b4_{vowel_choice}")
 
         st.divider()
         col_test, col_reset = st.columns(2)
@@ -296,12 +300,18 @@ with tab2:
                 audio = normalize(audio)
                 st.session_state["current_audio"] = audio
                 st.session_state["current_sr"] = st.session_state["sample_rate"]
-                st.rerun()
 
         with col_reset:
-            if st.button("↩ Reset to defaults", use_container_width=True):
-                st.session_state["profile"] = None
+            if st.button("↩ Reset this vowel", use_container_width=True):
+                for k in ("f1", "f2", "f3", "f4", "b1", "b2", "b3", "b4"):
+                    st.session_state.pop(f"{k}_{vowel_choice}", None)
                 st.rerun()
+
+        if st.session_state.get("current_audio") is not None:
+            st.divider()
+            st.markdown("**🔊 Preview**")
+            st.audio(st.session_state["current_audio"],
+                     sample_rate=st.session_state["current_sr"])
 
         # F1-F2 vowel space mini-plot
         st.markdown("---")

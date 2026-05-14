@@ -244,36 +244,63 @@ class FormantSynthesizer:
                 source = af * self.noise_source(duration)
             else:
                 source = av * self.glottal_source(duration, f0, oq)
-            output = self.parallel_branch(source, parallel_formants)
+            # Fricatives use only high formants (F3, F4) — skip F1/F2
+            fricative_formants = [
+                (f, bw, g) for (f, bw, g) in parallel_formants[2:]
+                if f > 1500
+            ]
+            if not fricative_formants:
+                fricative_formants = parallel_formants[-2:]
+            output = self.parallel_branch(source, fricative_formants)
             output = self.radiation_filter(output)
             output_rms = float(np.sqrt(np.mean(output ** 2)))
             if output_rms > 1e-10:
-                output = output * (0.2 / output_rms)
+                output = output * (0.08 / output_rms)
+
+        elif ptype == "closure":
+            # Closure silence before plosives — near-silent buzz if voiced
+            if av > 0:
+                source = self.glottal_source(duration, f0, oq)
+                output = self.cascade_branch(source, cascade_formants)
+                output_rms = float(np.sqrt(np.mean(output ** 2)))
+                if output_rms > 1e-10:
+                    output = output * (av * 0.05 / output_rms)
+            else:
+                output = np.zeros(n_samples, dtype=np.float32)
 
         elif ptype == "plosive":
-            # Plosive: brief silence (closure) → burst → formant transitions
-            burst_ms = min(15.0, duration * 1000 * 0.3)
-            closure_fraction = 0.35
-            closure_samples = int(duration * 1000 * closure_fraction / 1000.0 * self.sample_rate)
+            # Burst at start, release fills the rest
+            burst_ms = min(55.0, duration * 1000 * 0.6)
+            burst_samples = int(burst_ms / 1000.0 * self.sample_rate)
+            burst_samples = max(1, min(burst_samples, n_samples))
             output = np.zeros(n_samples, dtype=np.float32)
-            burst_start = closure_samples
-            burst_len = int(burst_ms / 1000.0 * self.sample_rate)
-            if burst_start + burst_len <= n_samples and burst_len > 0:
-                burst_noise = self.noise_source(burst_ms / 1000.0)
-                burst_output = self.parallel_branch(burst_noise, parallel_formants)
-                burst_rms = float(np.sqrt(np.mean(burst_output ** 2)))
-                if burst_rms > 1e-10:
-                    burst_output = burst_output * (max(af, 0.4) * 0.5 / burst_rms)
-                output[burst_start : burst_start + burst_len] = burst_output[:burst_len]
-            # If voiced plosive, add voicing during closure and after burst
+            noise = self.noise_source(burst_ms / 1000.0)
+            burst_output = self.parallel_branch(noise, parallel_formants)
+            burst_output = self.radiation_filter(burst_output)
+            burst_rms = float(np.sqrt(np.mean(burst_output ** 2)))
+            if burst_rms > 1e-10:
+                burst_output = burst_output * (max(af, 0.3) * 0.8 / burst_rms)
+            burst_len = min(len(burst_output), burst_samples)
+            output[:burst_len] = burst_output[:burst_len]
+            # Release: light aspiration for the remaining part
+            if burst_samples < n_samples - 2:
+                tail_samples = n_samples - burst_samples
+                tail = self.noise_source(tail_samples / self.sample_rate)
+                tail_filtered = self.parallel_branch(tail, parallel_formants)
+                tail_filtered = self.radiation_filter(tail_filtered)
+                tail_rms = float(np.sqrt(np.mean(tail_filtered ** 2)))
+                if tail_rms > 1e-10:
+                    tail_filtered = tail_filtered * (max(af, 0.3) * 0.15 / tail_rms)
+                copy_len = min(len(tail_filtered), tail_samples)
+                output[burst_samples:burst_samples + copy_len] = tail_filtered[:copy_len]
             if av > 0 and params.get("voiced", False):
                 voicing = self.glottal_source(duration, f0, oq)
                 voiced_out = self.cascade_branch(voicing, cascade_formants)
+                voiced_out = self.radiation_filter(voiced_out)
                 voiced_rms = float(np.sqrt(np.mean(voiced_out ** 2)))
                 if voiced_rms > 1e-10:
-                    voiced_out = voiced_out * (av * 0.15 / voiced_rms)
+                    voiced_out = voiced_out * (av * 0.2 / voiced_rms)
                 output = output + voiced_out
-            output = self.radiation_filter(output)
 
         elif ptype == "glottal":
             # /h/ — aspiration noise through cascade
@@ -298,6 +325,11 @@ class FormantSynthesizer:
         release = params.get("release_ms", 30.0)
         envelope = self.amplitude_envelope(n_samples, attack, release, self.sample_rate)
         output = output * envelope
+
+        # Cap peak to 1.0 so normalize doesn't crush everything else
+        peak = float(np.max(np.abs(output)))
+        if peak > 1.0:
+            output = output / peak
 
         return output.astype(np.float32)
 
