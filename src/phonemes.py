@@ -2,7 +2,6 @@
 
 Each phoneme is a dictionary with the keys expected by FormantSynthesizer.
 Values are derived from acoustic phonetics literature for Turkish.
-All values can be overridden by a voice profile JSON.
 """
 
 # ═══════════════════════════════════════════════════════════════════
@@ -298,78 +297,4 @@ def build_phoneme_params(char: str, f0: float = 120.0, **overrides) -> dict:
     return params
 
 
-# ═══════════════════════════════════════════════════════════════════
-# Voice profile support
-# ═══════════════════════════════════════════════════════════════════
 
-def load_voice_profile(path: str) -> dict:
-    """Load a voice profile from a JSON file."""
-    import json
-    with open(path, "r") as f:
-        profile = json.load(f)
-    return profile
-
-
-def save_voice_profile(profile: dict, path: str):
-    """Save a voice profile to a JSON file."""
-    import json
-    with open(path, "w") as f:
-        json.dump(profile, f, indent=2, ensure_ascii=False)
-
-
-def apply_voice_profile(profile: dict) -> dict[str, dict]:
-    """Merge a voice profile into the phoneme database.
-
-    Returns a new dict of phoneme parameters with profile overrides applied.
-    The voice profile's vowel formant data overwrites the defaults.
-    """
-    merged = {}
-    profile_vowels = profile.get("vowels", {})
-    profile_settings = {
-        k: v for k, v in profile.items()
-        if k in ("f0_mean", "f0_range", "open_quotient", "flutter", "spectral_tilt")
-    }
-
-    for char, base in ALL_PHONEMES.items():
-        params = dict(base)
-        # Apply global settings
-        if "f0_mean" in profile_settings:
-            params["f0"] = profile_settings["f0_mean"]
-        if "open_quotient" in profile_settings:
-            params["open_quotient"] = profile_settings["open_quotient"]
-
-        # If this is a vowel and the profile has data for it, override formants
-        if char in profile_vowels:
-            vdata = profile_vowels[char]
-            for key in ("f1", "f2", "f3", "f4", "b1", "b2", "b3", "b4"):
-                if key in vdata:
-                    params[key] = vdata[key]
-
-        merged[char] = params
-
-    return merged
-
-
-def generate_default_profile() -> dict:
-    """Generate a default voice profile from the built-in values."""
-    profile = {
-        "name": "default_turkish_male",
-        "speaker": "male",
-        "f0_mean": 120.0,
-        "f0_range": [80, 160],
-        "sample_rate": 22050,
-        "vowels": {},
-        "settings": {
-            "open_quotient": 0.50,
-            "spectral_tilt": 0,
-            "flutter": 0.02,
-        },
-    }
-    for char, params in VOWELS.items():
-        profile["vowels"][char] = {
-            "f1": params["f1"], "f2": params["f2"],
-            "f3": params["f3"], "f4": params["f4"],
-            "b1": params["b1"], "b2": params["b2"],
-            "b3": params["b3"], "b4": params["b4"],
-        }
-    return profile

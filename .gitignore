@@ -14,6 +14,7 @@ wheels/
 
 # Voice profiles (keep examples/)
 !examples/*.json
+!examples/*.wav
 
 # OS
 .DS_Store

@@ -4,14 +4,11 @@ Launch with: uv run formant serve
 """
 
 import io
-import json
-import tempfile
-from pathlib import Path
 
 import numpy as np
 import streamlit as st
 
-from audio_utils import (
+from src.audio_utils import (
     normalize,
     spectrogram_to_bytes,
     write_wav,
@@ -20,8 +17,6 @@ from src.formant_synthesizer import FormantSynthesizer
 from src.phonemes import (
     VOWELS,
     build_phoneme_params,
-    generate_default_profile,
-    load_voice_profile,
 )
 from src.sentence_builder import text_to_audio
 
@@ -43,7 +38,6 @@ DEFAULTS = {
     "open_quotient": 0.5,
     "flutter": 0.02,
     "transition_ms": 50.0,
-    "profile": None,
     "current_audio": None,
     "current_sr": 22050,
     "show_spectrogram": False,
@@ -92,24 +86,6 @@ with st.sidebar:
         "Show Spectrogram", value=False,
     )
 
-    # Voice profile upload
-    st.divider()
-    st.subheader("🎤 Voice Profile")
-    uploaded_profile = st.file_uploader(
-        "Load voice profile JSON",
-        type=["json"],
-        key="profile_uploader",
-    )
-    if uploaded_profile is not None:
-        try:
-            st.session_state["profile"] = json.loads(uploaded_profile.read())
-            st.success(f"Loaded: {st.session_state['profile'].get('name', 'unknown')}")
-        except Exception as e:
-            st.error(f"Failed to load profile: {e}")
-    elif st.button("Reset to defaults"):
-        st.session_state["profile"] = None
-        st.rerun()
-
 
 def _render_vowel_space_plot():
     """Render a simple F1-F2 vowel space chart using st.scatter_chart."""
@@ -125,11 +101,8 @@ def _render_vowel_space_plot():
                 vals[k] = st.session_state[sk]
         if not vals:
             base = build_phoneme_params(char)
-            pv = {}
-            if st.session_state.get("profile") and "vowels" in st.session_state["profile"]:
-                pv = st.session_state["profile"]["vowels"].get(char, {})
             for k in ("f1", "f2"):
-                vals[k] = int(pv.get(k, base.get(k, 0)))
+                vals[k] = int(base.get(k, 0))
         rows.append({
             "vowel": char,
             "F1": vals.get("f1", 500),
@@ -151,10 +124,9 @@ def _render_vowel_space_plot():
 
 
 # ── Tabs ────────────────────────────────────────────────────────────
-tab1, tab2, tab3 = st.tabs([
+tab1, tab2 = st.tabs([
     "📝 Synthesize",
     "🎚️ Formant Controls",
-    "📊 Voice Profile",
 ])
 
 
@@ -186,21 +158,12 @@ with tab1:
             overrides = {
                 "open_quotient": st.session_state["open_quotient"],
             }
-            profile_phonemes = None
-            f0 = st.session_state["f0"]
-
-            if st.session_state.get("profile"):
-                profile = st.session_state["profile"]
-                profile_phonemes = profile.get("vowels", None)
-                if profile.get("f0_mean"):
-                    f0 = profile["f0_mean"]
 
             _, audio = text_to_audio(
                 text_input, synth,
-                f0=f0,
+                f0=st.session_state["f0"],
                 speed=st.session_state["speed"],
                 transition_ms=st.session_state["transition_ms"],
-                profile_phonemes=profile_phonemes,
                 **overrides,
             )
 
@@ -259,12 +222,9 @@ with tab2:
 
     if vowel_choice:
         base = build_phoneme_params(vowel_choice)
-        pv = {}
-        if st.session_state.get("profile") and "vowels" in st.session_state["profile"]:
-            pv = st.session_state["profile"]["vowels"].get(vowel_choice, {})
 
         def _default(k):
-            return int(pv.get(k, base.get(k, 0)))
+            return int(base.get(k, 0))
 
         col1, col2 = st.columns(2)
 
@@ -317,65 +277,6 @@ with tab2:
         st.markdown("---")
         st.markdown("**Vowel Space (F₁ vs F₂)**")
         _render_vowel_space_plot()
-
-
-# ═══════════════════════════════════════════════════════════════════
-# Tab 3: Voice Profile
-# ═══════════════════════════════════════════════════════════════════
-with tab3:
-    st.subheader("Voice Profile Manager")
-
-    st.markdown("""
-    A **voice profile** captures the formant frequencies and pitch characteristics
-    of a specific human voice. Loading a profile overrides the default formant values,
-    making synthesized speech sound like that speaker.
-
-    **To create a voice profile:**
-    1. Record sustained vowels (a, e, ı, i, o, ö, u, ü) — 2–3 seconds each
-    2. Use the CLI tool's `analyze` command (or an external tool like Praat) to extract formants
-    3. Load the resulting JSON file in the Synthesize tab or upload it below
-    """)
-
-    st.divider()
-
-    col_prof, col_gen = st.columns(2)
-
-    with col_prof:
-        st.markdown("**Upload a voice profile**")
-        profile_upload = st.file_uploader(
-            "Choose a JSON file",
-            type=["json"],
-            key="profile_upload_tab",
-            label_visibility="collapsed",
-        )
-        if profile_upload is not None:
-            try:
-                profile_data = json.loads(profile_upload.read())
-                st.session_state["profile"] = profile_data
-                st.success(f"Profile '{profile_data.get('name', 'unknown')}' loaded and active!")
-
-                # Show summary
-                st.json({
-                    "speaker": profile_data.get("speaker", "?"),
-                    "f0_mean": profile_data.get("f0_mean", "?"),
-                    "vowels": list(profile_data.get("vowels", {}).keys()),
-                })
-            except Exception as e:
-                st.error(f"Invalid JSON: {e}")
-
-    with col_gen:
-        st.markdown("**Generate default profile**")
-        if st.button("📄 Generate & Download", use_container_width=True):
-            profile = generate_default_profile()
-            profile_json = json.dumps(profile, indent=2, ensure_ascii=False)
-            st.download_button(
-                "💾 Download default_profile.json",
-                data=profile_json,
-                file_name="obj/default_profile.json",
-                mime="application/json",
-                use_container_width=True,
-            )
-            st.success("Default profile ready for download.")
 
 
 if __name__ == "__main__":

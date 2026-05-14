@@ -234,10 +234,9 @@
     <a href="#digital">5. Digital Implementation</a>
     <a href="#turkish-phonology">6. Turkish Phonology</a>
     <a href="#formant-tables">7. Formant Tables for Turkish</a>
-    <a href="#lpc-analysis">8. Voice Analysis &amp; LPC</a>
-    <a href="#cli-usage">9. CLI Usage</a>
-    <a href="#web-ui">10. Web Interface</a>
-    <a href="#references">11. References</a>
+    <a href="#cli-usage">8. CLI Usage</a>
+    <a href="#web-ui">9. Web Interface</a>
+    <a href="#references">10. References</a>
   </nav>
 </aside>
 
@@ -283,8 +282,7 @@
   <ul>
     <li>A <strong>Klatt-style formant synthesizer</strong> implementing cascade and parallel resonator branches</li>
     <li>A complete <strong>Turkish phoneme database</strong> with default formant values from acoustic phonetics literature</li>
-    <li>A <strong>voice analyzer</strong> that extracts F₀ and F₁–F₄ from WAV recordings using Linear Predictive Coding</li>
-    <li>A <strong>sentence builder</strong> that chains phonemes with coarticulation (smooth formant transitions)</li>
+    <li>A <strong>sentence builder</strong> that chains phonemes with coarticulation (smooth cross-fade transitions) and automatic closure insertion for plosives</li>
     <li>A <strong>CLI</strong> for scripting and batch processing</li>
     <li>A <strong>Streamlit web UI</strong> with interactive formant sliders and real-time synthesis</li>
   </ul>
@@ -600,16 +598,16 @@ where OQ = Open Quotient (typically 0.4–0.6)
   </p>
 
   <table>
-    <tr><th>Phoneme Type</th><th>Excitation</th><th>Branch</th></tr>
-    <tr><td>Vowel</td><td>Voiced (glottal pulse train)</td><td>Cascade</td></tr>
-    <tr><td>Nasal (/m/, /n/)</td><td>Voiced + nasal zero</td><td>Cascade</td></tr>
-    <tr><td>Liquid (/l/, /r/)</td><td>Voiced</td><td>Cascade</td></tr>
-    <tr><td>Voiced fricative (/v/, /z/, /j/)</td><td>Voiced + noise (mixed)</td><td>Parallel</td></tr>
-    <tr><td>Unvoiced fricative (/f/, /s/, /ş/)</td><td>Noise only</td><td>Parallel</td></tr>
-    <tr><td>Voiced plosive (/b/, /d/, /g/)</td><td>Voiced → silence → burst noise</td><td>Parallel</td></tr>
-    <tr><td>Unvoiced plosive (/p/, /t/, /k/)</td><td>Silence → burst noise</td><td>Parallel</td></tr>
-    <tr><td>Approximant (/y/)</td><td>Voiced (low amplitude)</td><td>Cascade</td></tr>
-    <tr><td>Glottal (/h/)</td><td>Aspiration noise</td><td>Cascade</td></tr>
+    <tr><th>Phoneme Type</th><th>Excitation</th><th>Branch</th><th>Notes</th></tr>
+    <tr><td>Vowel</td><td>Voiced (glottal pulse train)</td><td>Cascade (F₁–F₄)</td><td>Post-cascade RMS normalization to ~0.19</td></tr>
+    <tr><td>Nasal (/m/, /n/)</td><td>Voiced + nasal zero</td><td>Cascade (F₁–F₄)</td><td>Wider bandwidths (120–350 Hz) for nasal murmur</td></tr>
+    <tr><td>Liquid (/l/, /r/)</td><td>Voiced</td><td>Cascade (F₁–F₄)</td><td>/r/ is a short alveolar tap (~60 ms)</td></tr>
+    <tr><td>Voiced fricative (/v/, /z/, /j/)</td><td>Voiced + noise (mixed)</td><td>Parallel (F₃–F₄ only)</td><td>High formants only; skip F₁/F₂ to avoid rumble</td></tr>
+    <tr><td>Unvoiced fricative (/f/, /s/, /ş/)</td><td>Noise only</td><td>Parallel (F₃–F₄ only)</td><td>Spectral peak targeted at 4000–7000 Hz</td></tr>
+    <tr><td>Voiced plosive (/b/, /d/, /g/)</td><td>Closure + burst + release + voicing</td><td>Parallel (burst) + Cascade (voicing)</td><td>Closure silence (120 ms) inserted before segment</td></tr>
+    <tr><td>Unvoiced plosive (/p/, /t/, /k/)</td><td>Closure + burst + release</td><td>Parallel (burst/release)</td><td>55 ms burst at start; closure silence (120 ms) before</td></tr>
+    <tr><td>Approximant (/y/)</td><td>Voiced (low amplitude)</td><td>Cascade (F₁–F₄)</td><td>Similar to high front vowel /i/</td></tr>
+    <tr><td>Glottal (/h/)</td><td>Aspiration noise</td><td>Cascade (F₁–F₄)</td><td>Noise through full cascade, not parallel</td></tr>
   </table>
 </section>
 
@@ -649,12 +647,23 @@ def resonator_coefficients(freq, bandwidth, sample_rate):
   </p>
 
   <pre><code>def cascade_filter(signal, formants, sample_rate):
-    """Apply cascade of formant resonators to signal."""
+    """Apply cascade of formant resonators to signal.
+
+    No per-stage normalization — the natural cascade produces the
+    correct spectral tilt. Post-cascade RMS normalization is applied
+    per phoneme type instead.
+    """
     output = signal
     for freq, bw in formants:
         b, a = resonator_coefficients(freq, bw, sample_rate)
         output = lfilter(b, a, output)  # scipy.signal.lfilter
     return output</code></pre>
+  <p>
+    Early versions applied unity-gain normalization after each resonator stage, but this caused
+    either runaway gain (when bandwidths were narrow) or excessive attenuation (when wide).
+    The current design lets the cascade behave naturally and normalizes the <em>final</em> output
+    to a target RMS per phoneme type (~0.19 for vowels, ~0.07 for fricatives, ~0.10–0.32 for plosives).
+  </p>
 
   <h3>5.3 Parallel Implementation</h3>
   <p>
@@ -663,12 +672,25 @@ def resonator_coefficients(freq, bandwidth, sample_rate):
   </p>
 
   <pre><code>def parallel_filter(signal, formants, sample_rate):
-    """Apply parallel formant resonators with independent gains."""
+    """Apply parallel formant resonators with independent gains.
+
+    Each resonator is normalized to unity at its center frequency
+    (gain compensated by 1−r²) so that `gain` directly controls
+    the relative amplitude of each formant.
+    """
     output = zeros_like(signal)
     for (freq, bw, gain) in formants:
         b, a = resonator_coefficients(freq, bw, sample_rate)
-        output += gain * lfilter(b, a, signal)
+        filtered = lfilter(b, a, signal)
+        # Normalize so peak gain ≈ 1 at resonance
+        r = exp(-π * bw / sample_rate)
+        norm = (1.0 - r**2) if r < 1.0 else 1.0
+        output += gain * norm * filtered
     return output</code></pre>
+  <p>
+    For fricatives, only the highest two formants (F₃, F₄) are used in the parallel branch
+    to shift the spectral peak into the 4000–7000 Hz range. See §5.9 for details.
+  </p>
 
   <h3>5.4 Glottal Pulse Generation</h3>
   <p>
@@ -721,11 +743,89 @@ def interpolate_formants(prev, next, progress):
     Each phoneme has an amplitude envelope to shape its onset and offset:
   </p>
   <ul>
-    <li><strong>Attack</strong>: 5–20 ms (rapid onset for plosives, gradual for vowels)</li>
+    <li><strong>Attack</strong>: 2–20 ms (rapid onset for plosives, gradual for vowels)</li>
     <li><strong>Decay</strong>: brief (optional)</li>
     <li><strong>Sustain</strong>: steady-state portion (majority of the phoneme)</li>
-    <li><strong>Release</strong>: 10–50 ms (gradual offset)</li>
+    <li><strong>Release</strong>: 15–50 ms (gradual offset)</li>
   </ul>
+
+  <h3>5.7 Per-Component Radiation Filtering</h3>
+  <p>
+    In the original Klatt model, the radiation filter is applied once at the very end of the
+    signal chain. However, when mixing high-frequency burst noise with low-frequency voicing
+    (as in voiced plosives), applying radiation <em>after</em> summing can cause the low-frequency
+    voicing component to dominate and "crush" the high-frequency burst.
+  </p>
+  <p>
+    Our implementation applies the radiation filter <strong>per component</strong>:
+  </p>
+  <pre><code># For voiced plosives: burst and voicing are radiated separately
+burst_radiated = radiation_filter(burst_output)
+voiced_radiated = radiation_filter(voiced_output)
+output = burst_radiated + voiced_radiated</code></pre>
+  <p>
+    This preserves the spectral balance of each component before mixing, ensuring audible
+    plosive bursts even when voicing is present.
+  </p>
+
+  <h3>5.8 Per-Phoneme Peak Capping</h3>
+  <p>
+    Before returning a phoneme segment, the synthesizer caps its peak amplitude to 1.0:
+  </p>
+  <pre><code>peak = np.max(np.abs(output))
+if peak > 1.0:
+    output = output / peak</code></pre>
+  <p>
+    This prevents a single loud phoneme (e.g., a plosive burst) from forcing the global
+    <code>normalize()</code> to scale the entire utterance down by a large factor.
+    Without this cap, a plosive burst could cause vowels to be scaled by ~0.4×;
+    with the cap, the global scaling stays around ~0.7×, preserving vowel audibility.
+  </p>
+
+  <h3>5.9 Fricative Synthesis: High Formants Only</h3>
+  <p>
+    Early versions of the synthesizer sent noise through all four parallel resonators (F₁–F₄),
+    which produced a spectral peak around 1800 Hz — too low for natural-sounding fricatives.
+  </p>
+  <p>
+    The current implementation uses <strong>only F₃ and F₄</strong> (or the highest two formants
+    above 1500 Hz) for fricatives:
+  </p>
+  <pre><code>fricative_formants = [
+    (f, bw, g) for (f, bw, g) in parallel_formants[2:]
+    if f > 1500
+]</code></pre>
+  <p>
+    This shifts the spectral peak into the 4000–7000 Hz range, matching the natural
+    concentration of fricative energy. The low-frequency noise energy is discarded,
+    preventing a "rumble" artifact.
+  </p>
+
+  <h3>5.10 Plosive Synthesis: Closure + Burst + Release</h3>
+  <p>
+    Plosives are modeled in three stages:
+  </p>
+  <ol>
+    <li><strong>Closure</strong> (120 ms): A separate <code>closure</code> phoneme is inserted
+        <em>before</em> the plosive by the sentence builder. For unvoiced plosives this is
+        pure silence; for voiced plosives it is a very low-amplitude buzz (AV ≈ 0.05).</li>
+    <li><strong>Burst</strong> (55 ms): White noise is filtered through all four parallel
+        resonators, radiation-filtered, and normalized to a target RMS of
+        <code>max(AF, 0.3) × 0.8</code>. The burst sits at the <em>start</em> of the
+        plosive segment.</li>
+    <li><strong>Release tail</strong> (remainder): Light aspiration noise fills the rest of
+        the segment, normalized to <code>max(AF, 0.3) × 0.15</code>.</li>
+  </ol>
+  <p>
+    The burst frequencies differ by place of articulation:
+    labial (/p/, /b/) ~1000–2500 Hz, alveolar (/t/, /d/) ~1800–4000 Hz,
+    velar (/k/, /g/) ~2000–4000 Hz.
+  </p>
+  <div class="callout callout-warn">
+    <strong>Crossfade interaction:</strong> The 120 ms closure phoneme loses
+    <code>2 × transition_ms</code> to crossfades (default 60–70 ms), leaving about
+    50–60 ms of pure silence. This is sufficient for the perceptual "gap" of a stop consonant.
+  </div>
 </section>
 
 <!-- ────────────────────────────────── -->
@@ -825,22 +925,27 @@ def interpolate_formants(prev, next, progress):
   <h3>7.1 Vowel Formants (Default Values — Male Speaker)</h3>
   <p>
     These are the default formant frequencies for a typical adult male Turkish speaker.
-    <strong>All values can be overridden</strong> by loading a voice profile extracted from a
-    real recording. Values are based on acoustic analyses of Turkish vowels (Kılıç & Öğüt, 2004;
+    Values are based on acoustic analyses of Turkish vowels (Kılıç & Öğüt, 2004;
     Yavuz & Balcı, 2011).
   </p>
 
   <table>
-    <tr><th>Vowel</th><th>IPA</th><th>F₁ (Hz)</th><th>F₂ (Hz)</th><th>F₃ (Hz)</th><th>F₄ (Hz)</th><th>B₁ (Hz)</th><th>B₂ (Hz)</th><th>B₃ (Hz)</th><th>Duration (ms)</th></tr>
-    <tr><td><strong>a</strong></td><td>/a/</td><td>750</td><td>1200</td><td>2450</td><td>3500</td><td>70</td><td>80</td><td>150</td><td>120</td></tr>
-    <tr><td><strong>e</strong></td><td>/e/</td><td>500</td><td>1800</td><td>2500</td><td>3600</td><td>60</td><td>90</td><td>150</td><td>110</td></tr>
-    <tr><td><strong>ı</strong></td><td>/ɯ/</td><td>400</td><td>1500</td><td>2350</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>100</td></tr>
-    <tr><td><strong>i</strong></td><td>/i/</td><td>300</td><td>2200</td><td>2800</td><td>3700</td><td>60</td><td>100</td><td>180</td><td>100</td></tr>
-    <tr><td><strong>o</strong></td><td>/o/</td><td>500</td><td>900</td><td>2400</td><td>3400</td><td>60</td><td>60</td><td>130</td><td>120</td></tr>
-    <tr><td><strong>ö</strong></td><td>/ø/</td><td>450</td><td>1550</td><td>2450</td><td>3500</td><td>50</td><td>90</td><td>140</td><td>110</td></tr>
-    <tr><td><strong>u</strong></td><td>/u/</td><td>350</td><td>800</td><td>2300</td><td>3300</td><td>50</td><td>50</td><td>120</td><td>110</td></tr>
-    <tr><td><strong>ü</strong></td><td>/y/</td><td>300</td><td>1800</td><td>2400</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>100</td></tr>
+    <tr><th>Vowel</th><th>IPA</th><th>F₁</th><th>F₂</th><th>F₃</th><th>F₄</th><th>B₁</th><th>B₂</th><th>B₃</th><th>B₄</th><th>Dur (ms)</th></tr>
+    <tr><td><strong>a</strong></td><td>/a/</td><td>750</td><td>1200</td><td>2450</td><td>3500</td><td>70</td><td>80</td><td>150</td><td>200</td><td>180</td></tr>
+    <tr><td><strong>e</strong></td><td>/e/</td><td>500</td><td>1800</td><td>2500</td><td>3600</td><td>60</td><td>90</td><td>150</td><td>210</td><td>160</td></tr>
+    <tr><td><strong>ı</strong></td><td>/ɯ/</td><td>400</td><td>1500</td><td>2350</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>190</td><td>150</td></tr>
+    <tr><td><strong>i</strong></td><td>/i/</td><td>300</td><td>2200</td><td>2800</td><td>3700</td><td>60</td><td>100</td><td>180</td><td>230</td><td>150</td></tr>
+    <tr><td><strong>o</strong></td><td>/o/</td><td>500</td><td>900</td><td>2400</td><td>3400</td><td>60</td><td>60</td><td>130</td><td>180</td><td>180</td></tr>
+    <tr><td><strong>ö</strong></td><td>/ø/</td><td>450</td><td>1550</td><td>2450</td><td>3500</td><td>50</td><td>90</td><td>140</td><td>200</td><td>160</td></tr>
+    <tr><td><strong>u</strong></td><td>/u/</td><td>350</td><td>800</td><td>2300</td><td>3300</td><td>50</td><td>50</td><td>120</td><td>170</td><td>160</td></tr>
+    <tr><td><strong>ü</strong></td><td>/y/</td><td>300</td><td>1800</td><td>2400</td><td>3400</td><td>50</td><td>80</td><td>140</td><td>190</td><td>150</td></tr>
   </table>
+
+  <div class="callout callout-info">
+    <strong>Updated durations:</strong> Vowel durations were increased by ~50% from early defaults
+    (e.g., /a/ from 120 ms → 180 ms) to match natural Turkish speaking rate and prevent
+    overly rushed-sounding synthesis.
+  </div>
 
   <h3>7.2 Vowel Space Visualization (F₁ vs F₂)</h3>
 
@@ -927,196 +1032,59 @@ def interpolate_formants(prev, next, progress):
     transitions — the frequency formants appear to point toward during the consonant closure.
   </p>
 
+  <h4>Plosives</h4>
+  <p>
+    Plosives use a <strong>closure + burst + release</strong> model. The sentence builder inserts
+    a 120 ms closure silence before each plosive. The synthesizer places a 55 ms noise burst at
+    the start of the plosive segment, followed by a lighter release tail.
+  </p>
   <table>
-    <tr><th>Consonant</th><th>Type</th><th>Excitation</th><th>F₂ Locus (Hz)</th><th>F₃ Locus (Hz)</th><th>Duration (ms)</th></tr>
-    <tr><td><strong>p</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>800</td><td>2200</td><td>Closure 60, burst 10</td></tr>
-    <tr><td><strong>b</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>800</td><td>2200</td><td>Closure 60, burst 10</td></tr>
-    <tr><td><strong>t</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>1800</td><td>2700</td><td>Closure 60, burst 15</td></tr>
-    <tr><td><strong>d</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>1800</td><td>2700</td><td>Closure 60, burst 15</td></tr>
-    <tr><td><strong>k</strong></td><td>Unvoiced plosive</td><td>Silence → burst</td><td>2000</td><td>2500</td><td>Closure 60, burst 20</td></tr>
-    <tr><td><strong>g</strong></td><td>Voiced plosive</td><td>Voiced → silence → burst</td><td>2000</td><td>2500</td><td>Closure 60, burst 20</td></tr>
-    <tr><td><strong>ç</strong></td><td>Unvoiced affricate</td><td>Silence → frication</td><td>2000</td><td>2700</td><td>Closure 50, fric 40</td></tr>
-    <tr><td><strong>c</strong></td><td>Voiced affricate</td><td>Voiced → frication</td><td>2000</td><td>2700</td><td>Closure 50, fric 40</td></tr>
-    <tr><td><strong>f</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1000</td><td>3000</td><td>100</td></tr>
-    <tr><td><strong>v</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1000</td><td>3000</td><td>90</td></tr>
-    <tr><td><strong>s</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1600</td><td>3500</td><td>120</td></tr>
-    <tr><td><strong>z</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1600</td><td>3500</td><td>110</td></tr>
-    <tr><td><strong>ş</strong></td><td>Unvoiced fricative</td><td>Noise</td><td>1800</td><td>3000</td><td>120</td></tr>
-    <tr><td><strong>j</strong></td><td>Voiced fricative</td><td>Voiced + noise</td><td>1800</td><td>3000</td><td>110</td></tr>
-    <tr><td><strong>m</strong></td><td>Nasal</td><td>Voiced + nasal zero</td><td>1200</td><td>2400</td><td>80</td></tr>
-    <tr><td><strong>n</strong></td><td>Nasal</td><td>Voiced + nasal zero</td><td>1600</td><td>2600</td><td>80</td></tr>
-    <tr><td><strong>l</strong></td><td>Liquid (lateral)</td><td>Voiced</td><td>1200</td><td>2700</td><td>70</td></tr>
-    <tr><td><strong>r</strong></td><td>Liquid (tap)</td><td>Voiced</td><td>1500</td><td>2300</td><td>30</td></tr>
-    <tr><td><strong>y</strong></td><td>Approximant</td><td>Voiced</td><td>2200</td><td>3000</td><td>60</td></tr>
-    <tr><td><strong>h</strong></td><td>Glottal fricative</td><td>Aspiration noise</td><td>—</td><td>—</td><td>80</td></tr>
-    <tr><td><strong>ğ</strong></td><td>Approximant/lengthening</td><td>Voiced (minimal)</td><td>—</td><td>—</td><td>Lengths vowel +50</td></tr>
+    <tr><th>C</th><th>Voice</th><th>F₂ Locus</th><th>F₃ Burst</th><th>F₄ Burst</th><th>Segment (ms)</th><th>Closure (ms)</th><th>Burst (ms)</th><th>AV</th><th>AF</th></tr>
+    <tr><td><strong>p</strong></td><td>−</td><td>800</td><td>2500</td><td>3500</td><td>120</td><td>120</td><td>55</td><td>0.0</td><td>0.50</td></tr>
+    <tr><td><strong>b</strong></td><td>+</td><td>800</td><td>2500</td><td>3500</td><td>120</td><td>120</td><td>55</td><td>0.25</td><td>0.40</td></tr>
+    <tr><td><strong>t</strong></td><td>−</td><td>1800</td><td>3000</td><td>4000</td><td>130</td><td>120</td><td>55</td><td>0.0</td><td>0.60</td></tr>
+    <tr><td><strong>d</strong></td><td>+</td><td>1800</td><td>3000</td><td>4000</td><td>130</td><td>120</td><td>55</td><td>0.25</td><td>0.40</td></tr>
+    <tr><td><strong>k</strong></td><td>−</td><td>2000</td><td>3000</td><td>3800</td><td>130</td><td>120</td><td>55</td><td>0.0</td><td>0.60</td></tr>
+    <tr><td><strong>g</strong></td><td>+</td><td>2000</td><td>3000</td><td>3800</td><td>130</td><td>120</td><td>55</td><td>0.25</td><td>0.40</td></tr>
   </table>
 
-  <h3>7.4 Voice Profiles</h3>
+  <h4>Fricatives &amp; Affricates</h4>
   <p>
-    The default formant values produce a generic-sounding voice. For realistic synthesis that
-    matches a specific speaker, create a <strong>voice profile</strong>:
+    Fricatives use <strong>only F₃ and F₄</strong> in the parallel branch (see §5.9).
+    Bandwidths are deliberately wide (B₁/B₂ = 800 Hz) to suppress low-frequency energy.
   </p>
-
-  <pre><code>{
-  "name": "custom_voice",
-  "speaker": "male",
-  "f0_mean": 120,
-  "f0_range": [80, 160],
-  "sample_rate": 22050,
-  "vowels": {
-    "a":  {"f1": 730, "f2": 1150, "f3": 2400, "f4": 3450, "b1": 75, "b2": 85, "b3": 160},
-    "e":  {"f1": 480, "f2": 1750, "f3": 2480, "f4": 3550, "b1": 65, "b2": 95, "b3": 155},
-    "ı":  {"f1": 390, "f2": 1480, "f3": 2320, "f4": 3380, "b1": 55, "b2": 85, "b3": 145},
-    "i":  {"f1": 290, "f2": 2150, "f3": 2750, "f4": 3650, "b1": 58, "b2": 105, "b3": 185},
-    "o":  {"f1": 490, "f2": 880,  "f3": 2380, "f4": 3380, "b1": 62, "b2": 65, "b3": 135},
-    "ö":  {"f1": 440, "f2": 1520, "f3": 2420, "f4": 3480, "b1": 52, "b2": 92, "b3": 145},
-    "u":  {"f1": 340, "f2": 780,  "f3": 2280, "f4": 3280, "b1": 52, "b2": 55, "b3": 125},
-    "ü":  {"f1": 295, "f2": 1780, "f3": 2380, "f4": 3380, "b1": 52, "b2": 85, "b3": 145}
-  },
-  "settings": {
-    "open_quotient": 0.50,
-    "spectral_tilt": 0,
-    "flutter": 0.02
-  }
-}</code></pre>
-
-  <p>
-    Voice profiles are generated automatically by the voice analyzer (Section 8) from recordings
-    of sustained vowels. The profile replaces default formant values, allowing the synthesizer
-    to mimic a specific human voice.
-  </p>
-</section>
-
-<!-- ────────────────────────────────── -->
-<section id="lpc-analysis">
-  <h2>8. Voice Analysis &amp; Linear Predictive Coding</h2>
-
-  <h3>8.1 Overview</h3>
-  <p>
-    To extract formant frequencies from a recorded voice, we use <strong>Linear Predictive Coding
-    (LPC)</strong>. LPC models the vocal tract as an all-pole filter and estimates the filter
-    coefficients that best predict each speech sample from a linear combination of previous samples.
-    The poles of this filter correspond to formants.
-  </p>
-
-  <h3>8.2 Mathematical Foundation</h3>
-  <p>
-    In LPC, each speech sample <span class="formula">s[n]</span> is predicted as a weighted sum of
-    <em>p</em> previous samples:
-  </p>
-
-  <div style="text-align:center;margin:1rem 0;">
-    <span class="formula">ŝ[n] = Σ<sub>k=1</sub><sup>p</sup> a<sub>k</sub> · s[n−k]</span>
-  </div>
-
-  <p>
-    The prediction error is <span class="formula">e[n] = s[n] − ŝ[n]</span>. The LPC coefficients
-    <span class="formula">a<sub>k</sub></span> are chosen to minimize the mean squared error
-    <span class="formula">E = Σ<sub>n</sub> e[n]²</span>. This leads to the
-    <strong>Yule-Walker equations</strong>, which can be solved efficiently using
-    <strong>Levinson-Durbin recursion</strong>.
-  </p>
-
-  <p>
-    The resulting all-pole filter has transfer function:
-  </p>
-
-  <div style="text-align:center;margin:1rem 0;">
-    <span class="formula">H(z) = G / (1 − Σ<sub>k=1</sub><sup>p</sup> a<sub>k</sub>z<sup>−k</sup>)</span>
-  </div>
-
-  <p>
-    The <strong>poles</strong> of <em>H(z)</em> — the roots of the denominator polynomial — correspond
-    to formant frequencies. Each pair of complex-conjugate poles represents one formant:
-  </p>
-
-  <div style="text-align:center;margin:1rem 0;">
-    <span class="formula">F<sub>k</sub> = (fs / 2π) · arg(z<sub>k</sub>)</span><br>
-    <span class="formula">B<sub>k</sub> = −(fs / π) · ln|z<sub>k</sub>|</span>
-  </div>
-
-  <p>where <span class="formula">z<sub>k</sub></span> is the pole in the z-plane and <em>fs</em> is the sampling rate.</p>
-
-  <h3>8.3 LPC Order Selection</h3>
-  <p>
-    The LPC order <em>p</em> determines how many poles the model can estimate. A rule of thumb:
-  </p>
-
-  <div style="text-align:center;margin:1rem 0;">
-    <span class="formula">p = fs / 1000 + 2</span> or <span class="formula">p = fs / 1000 + 4</span>
-  </div>
-
   <table>
-    <tr><th>Sample Rate</th><th>Recommended Order <em>p</em></th><th>Max Formants Resolved</th></tr>
-    <tr><td>8 kHz</td><td>10–12</td><td>4–5</td></tr>
-    <tr><td>16 kHz</td><td>18–20</td><td>8–9</td></tr>
-    <tr><td>22.05 kHz</td><td>24–26</td><td>11–12</td></tr>
-    <tr><td>44.1 kHz</td><td>46–50</td><td>22–24</td></tr>
+    <tr><th>C</th><th>Voice</th><th>F₃</th><th>F₄</th><th>B₃</th><th>B₄</th><th>Dur (ms)</th><th>AV</th><th>AF</th></tr>
+    <tr><td><strong>f</strong></td><td>−</td><td>4000</td><td>7000</td><td>400</td><td>600</td><td>150</td><td>0.0</td><td>0.45</td></tr>
+    <tr><td><strong>v</strong></td><td>+</td><td>3500</td><td>5000</td><td>400</td><td>600</td><td>140</td><td>0.15</td><td>0.45</td></tr>
+    <tr><td><strong>s</strong></td><td>−</td><td>5000</td><td>7000</td><td>500</td><td>700</td><td>170</td><td>0.0</td><td>0.50</td></tr>
+    <tr><td><strong>z</strong></td><td>+</td><td>4500</td><td>6000</td><td>500</td><td>700</td><td>160</td><td>0.15</td><td>0.45</td></tr>
+    <tr><td><strong>ş</strong></td><td>−</td><td>3000</td><td>5000</td><td>400</td><td>600</td><td>170</td><td>0.0</td><td>0.50</td></tr>
+    <tr><td><strong>j</strong></td><td>+</td><td>2500</td><td>4500</td><td>400</td><td>600</td><td>160</td><td>0.15</td><td>0.45</td></tr>
+    <tr><td><strong>ç</strong></td><td>−</td><td>2500</td><td>4500</td><td>400</td><td>600</td><td>140</td><td>0.0</td><td>0.50</td></tr>
+    <tr><td><strong>c</strong></td><td>+</td><td>2500</td><td>4500</td><td>400</td><td>600</td><td>140</td><td>0.15</td><td>0.40</td></tr>
   </table>
 
-  <p>
-    For formant extraction, we typically use <em>p</em> = 12–16 for 8–16 kHz speech, which resolves
-    6–8 poles (3–4 formant pairs). Extra poles model the glottal source and radiation, not actual
-    formants — these should be identified and discarded.
-  </p>
+  <h4>Sonorants &amp; Others</h4>
+  <table>
+    <tr><th>C</th><th>Type</th><th>F₁</th><th>F₂</th><th>F₃</th><th>F₄</th><th>B₁</th><th>B₂</th><th>B₃</th><th>B₄</th><th>Dur</th><th>AV</th></tr>
+    <tr><td><strong>m</strong></td><td>Nasal</td><td>300</td><td>1200</td><td>2400</td><td>3400</td><td>120</td><td>180</td><td>250</td><td>350</td><td>120</td><td>0.50</td></tr>
+    <tr><td><strong>n</strong></td><td>Nasal</td><td>300</td><td>1600</td><td>2600</td><td>3500</td><td>120</td><td>180</td><td>250</td><td>350</td><td>120</td><td>0.50</td></tr>
+    <tr><td><strong>l</strong></td><td>Liquid</td><td>350</td><td>1200</td><td>2700</td><td>3500</td><td>100</td><td>150</td><td>250</td><td>350</td><td>100</td><td>0.50</td></tr>
+    <tr><td><strong>r</strong></td><td>Liquid</td><td>400</td><td>1500</td><td>2300</td><td>3300</td><td>100</td><td>150</td><td>200</td><td>300</td><td>60</td><td>0.45</td></tr>
+    <tr><td><strong>y</strong></td><td>Approximant</td><td>300</td><td>2200</td><td>3000</td><td>3800</td><td>80</td><td>120</td><td>200</td><td>300</td><td>100</td><td>0.45</td></tr>
+    <tr><td><strong>h</strong></td><td>Glottal</td><td>500</td><td>1500</td><td>2500</td><td>3500</td><td>300</td><td>300</td><td>350</td><td>400</td><td>120</td><td>0.0*</td></tr>
+    <tr><td><strong>ğ</strong></td><td>Approximant</td><td>500</td><td>1500</td><td>2500</td><td>3500</td><td>150</td><td>200</td><td>300</td><td>400</td><td>70</td><td>0.20</td></tr>
+  </table>
+  <p style="font-size:0.85rem;color:var(--text-muted);">* /h/ uses aspiration (AH = 0.45) instead of voicing (AV = 0).</p>
 
-  <h3>8.4 Analysis Pipeline</h3>
-  <p>The complete voice analysis pipeline:</p>
-
-  <pre><code># High-level analysis pipeline
-def analyze_voice(wav_file, vowels=['a','e','i','o','u']):
-    """
-    1. Load WAV file
-    2. Segment into vowels (manually or by energy threshold)
-    3. For each vowel segment:
-       a. Apply pre-emphasis filter (boost high frequencies)
-       b. Window with Hamming window (20-30 ms frames)
-       c. Compute LPC coefficients (Levinson-Durbin)
-       d. Find poles → compute F_k, B_k
-       e. Estimate F0 via autocorrelation or cepstrum
-       f. Reject spurious poles (bandwidth > 500 Hz, F < 90 Hz)
-    4. Average across frames for robust estimates
-    5. Output voice_profile.json
-    """</code></pre>
-
-  <h3>8.5 Practical Considerations</h3>
-  <ul>
-    <li><strong>Pre-emphasis</strong>: Apply filter <span class="formula">H(z) = 1 − 0.97z<sup>−1</sup></span>
-        to compensate for the −6 dB/oct spectral tilt and improve LPC estimation</li>
-    <li><strong>Window length</strong>: 20–30 ms (at least 2–3 pitch periods). Shorter windows lose
-        frequency resolution; longer windows smear formant transitions</li>
-    <li><strong>Pole selection</strong>: Not all LPC poles are formants. Reject poles with bandwidth
-        > 500 Hz (they model source/radiation) and poles with frequency < 90 Hz (F₀, not a formant)</li>
-    <li><strong>Recording quality</strong>: Use a quiet environment, close microphone (10–15 cm),
-        16-bit PCM, minimum 16 kHz sample rate</li>
-    <li><strong>Sustained vowels</strong>: Ask the speaker to hold each vowel for 2–3 seconds for
-        stable formant estimates</li>
-  </ul>
-
-  <div class="callout callout-warn">
-    <strong>Important:</strong> LPC works best on sustained vowels with stable formants. For
-    diphthongs and formant transitions, use frame-by-frame LPC analysis and track formant
-    trajectories.
-  </div>
-
-  <h3>8.6 Alternative Methods</h3>
-  <ul>
-    <li><strong>Cepstral analysis</strong>: Compute FFT → log magnitude → IFFT → cepstrum.
-        The low quefrency peak gives F₀; the high quefrency part (liftered) reveals the vocal
-        tract envelope, from which formants can be extracted by peak-picking</li>
-    <li><strong>Praat-style formant tracking</strong>: Use Burg's method for more robust LPC,
-        then track formants across frames using dynamic programming (continuity constraints)</li>
-    <li><strong>Deep learning</strong>: Models like DeepFormants can estimate formant frequencies
-        directly from spectrograms with high accuracy, even in running speech</li>
-  </ul>
 </section>
 
 <!-- ────────────────────────────────── -->
 <section id="cli-usage">
-  <h2>9. CLI Usage</h2>
+  <h2>8. CLI Usage</h2>
 
-  <h3>9.1 Installation</h3>
+  <h3>8.1 Installation</h3>
   <pre><code># Clone and install with uv
 git clone https://github.com/user/formant-synthesis
 cd formant-synthesis
@@ -1125,51 +1093,50 @@ uv sync
 # Verify installation
 uv run formant --help</code></pre>
 
-  <h3>9.2 Commands</h3>
+  <h3>8.2 Commands</h3>
 
   <table>
     <tr><th>Command</th><th>Description</th></tr>
-    <tr><td><code>formant synthesize TEXT [--profile PROFILE] [-o OUTPUT]</code></td><td>Synthesize Turkish text to WAV</td></tr>
-    <tr><td><code>formant analyze WAV_FILE [-o PROFILE.json]</code></td><td>Extract formants from a WAV recording</td></tr>
-    <tr><td><code>formant serve</code></td><td>Launch the Streamlit web interface</td></tr>
+    <tr><td><code>formant synthesize TEXT [options]</code></td><td>Synthesize Turkish text to WAV</td></tr>
+    <tr><td><code>formant test-vowels [options]</code></td><td>Synthesize all 8 Turkish vowels as a test</td></tr>
     <tr><td><code>formant phonemes</code></td><td>List all Turkish phonemes and their parameters</td></tr>
-    <tr><td><code>formant test-vowels [--profile PROFILE] [-o OUTPUT]</code></td><td>Synthesize all 8 Turkish vowels as a test</td></tr>
+    <tr><td><code>formant serve</code></td><td>Launch the Streamlit web interface</td></tr>
   </table>
 
-  <h3>9.3 Examples</h3>
+  <h3>8.3 Examples</h3>
 
-  <pre><code># Basic synthesis
-uv run formant synthesize "Merhaba dünya" -o hello.wav
-
-# Synthesize with a custom voice profile
-uv run formant synthesize "Merhaba dünya" --profile my_voice.json -o hello_myvoice.wav
-
-# Analyze a recording and create a voice profile
-uv run formant analyze recordings/my_vowels.wav -o my_voice.json
+  <pre><code># Basic synthesis (output goes to obj/ by default)
+uv run formant synthesize "Merhaba dünya" -o obj/hello.wav
 
 # Synthesize all vowels for testing
-uv run formant test-vowels --profile my_voice.json -o test_vowels.wav
+uv run formant test-vowels -o obj/test_vowels.wav
 
 # Launch the web UI
 uv run formant serve</code></pre>
 
-  <h3>9.4 Options</h3>
+  <h3>8.4 Common Options</h3>
   <table>
     <tr><th>Option</th><th>Default</th><th>Description</th></tr>
+    <tr><td><code>-o, --output</code></td><td><code>obj/output.wav</code></td><td>Output WAV file path</td></tr>
     <tr><td><code>--f0, --pitch</code></td><td>120 Hz</td><td>Fundamental frequency (Hz)</td></tr>
     <tr><td><code>--speed</code></td><td>1.0</td><td>Speaking rate multiplier</td></tr>
     <tr><td><code>--sample-rate</code></td><td>22050</td><td>Output sample rate (Hz)</td></tr>
-    <tr><td><code>--profile</code></td><td>—</td><td>Path to voice profile JSON</td></tr>
-    <tr><td><code>--output, -o</code></td><td>output.wav</td><td>Output WAV file path</td></tr>
-    <tr><td><code>--volume</code></td><td>0 dB</td><td>Output volume adjustment (dB)</td></tr>
+    <tr><td><code>--transition-ms</code></td><td>35 ms</td><td>Cross-fade duration between phonemes</td></tr>
     <tr><td><code>--open-quotient</code></td><td>0.5</td><td>Glottal open quotient (0.3–0.7)</td></tr>
     <tr><td><code>--flutter</code></td><td>0.02</td><td>Random F₀ variation (0–0.25)</td></tr>
+    <tr><td><code>--spectrogram</code></td><td>False</td><td>Save a spectrogram PNG alongside the WAV</td></tr>
   </table>
+
+  <div class="callout callout-info">
+    <strong>Output directory:</strong> All generated files (WAV, spectrograms) are written
+    to the <code>obj/</code> directory by convention. This directory is gitignored so it won't
+    pollute the repository.
+  </div>
 </section>
 
 <!-- ────────────────────────────────── -->
 <section id="web-ui">
-  <h2>10. Web Interface (Streamlit)</h2>
+  <h2>9. Web Interface (Streamlit)</h2>
 
   <p>
     The Streamlit web interface provides an interactive environment for experimenting with formant
@@ -1180,16 +1147,15 @@ uv run formant serve</code></pre>
 # or directly:
 uv run streamlit run src/streamlit_app.py</code></pre>
 
-  <h3>10.1 Interface Layout</h3>
+  <h3>9.1 Interface Layout</h3>
 
-  <p>The Streamlit app has three tabs:</p>
+  <p>The Streamlit app has two tabs:</p>
 
   <h4>Tab 1: Synthesize</h4>
   <ul>
     <li><strong>Text input</strong>: Type Turkish text to synthesize</li>
     <li><strong>F₀ slider</strong>: Adjust pitch in real-time</li>
     <li><strong>Speed control</strong>: Adjust speaking rate</li>
-    <li><strong>Voice selector</strong>: Choose from built-in profiles or upload custom</li>
     <li><strong>Synthesize button</strong>: Generate and play audio</li>
     <li><strong>Audio player</strong>: Play synthesized speech directly in browser</li>
     <li><strong>Download button</strong>: Save as WAV file</li>
@@ -1201,22 +1167,12 @@ uv run streamlit run src/streamlit_app.py</code></pre>
     <li><strong>Vowel selector</strong>: Choose which vowel to adjust</li>
     <li><strong>F₁–F₄ sliders</strong>: Adjust formant frequencies (200–4000 Hz)</li>
     <li><strong>B₁–B₄ sliders</strong>: Adjust formant bandwidths (30–500 Hz)</li>
-    <li><strong>Voicing/frication mix</strong>: Adjust AV/AF balance</li>
     <li><strong>Test button</strong>: Play the selected vowel with current settings</li>
     <li><strong>Reset defaults</strong>: Revert to literature-based default values</li>
+    <li><strong>Vowel space plot</strong>: Visualize F₁–F₂ positions for all 8 vowels</li>
   </ul>
 
-  <h4>Tab 3: Voice Profile</h4>
-  <ul>
-    <li><strong>Upload WAV</strong>: Upload a recording of sustained vowels</li>
-    <li><strong>Analyze button</strong>: Run LPC analysis to extract formants</li>
-    <li><strong>Results display</strong>: Show extracted F₀, F₁–F₄ for each vowel</li>
-    <li><strong>Save profile</strong>: Download as JSON for later use</li>
-    <li><strong>Apply profile</strong>: Load extracted formants into the synthesizer</li>
-    <li><strong>Vowel-by-vowel comparison</strong>: Compare extracted vs default formants</li>
-  </ul>
-
-  <h3>10.2 Keyboard Shortcuts</h3>
+  <h3>9.2 Keyboard Shortcuts</h3>
   <table>
     <tr><th>Key</th><th>Action</th></tr>
     <tr><td><kbd>Ctrl+Enter</kbd></td><td>Synthesize</td></tr>
@@ -1227,7 +1183,7 @@ uv run streamlit run src/streamlit_app.py</code></pre>
 
 <!-- ────────────────────────────────── -->
 <section id="references">
-  <h2>11. References</h2>
+  <h2>10. References</h2>
 
   <h3>Formant Synthesis</h3>
   <ol>
@@ -1254,21 +1210,10 @@ uv run streamlit run src/streamlit_app.py</code></pre>
       International Phonetic Association</em>, Cambridge University Press, pp. 154–158.</li>
   </ol>
 
-  <h3>Linear Predictive Coding</h3>
-  <ol start="8">
-    <li><strong>Makhoul, J. (1975).</strong> "Linear prediction: A tutorial review."
-      <em>Proceedings of the IEEE</em>, 63(4), 561–580.
-      <br><small>The classic tutorial on LPC theory and applications.</small></li>
-    <li><strong>Markel, J.D. &amp; Gray, A.H. (1976).</strong> <em>Linear Prediction of Speech.</em>
-      Springer-Verlag.</li>
-    <li><strong>Rabiner, L.R. &amp; Schafer, R.W. (1978).</strong> <em>Digital Processing of
-      Speech Signals.</em> Prentice-Hall.</li>
-  </ol>
-
   <h3>Tools &amp; Software</h3>
-  <ol start="11">
+  <ol start="8">
     <li><strong>Praat</strong> — <a href="https://www.fon.hum.uva.nl/praat/">https://www.fon.hum.uva.nl/praat/</a>
-      <br><small>Industry-standard tool for phonetic analysis. Includes Burg LPC formant tracking.</small></li>
+      <br><small>Industry-standard tool for phonetic analysis.</small></li>
     <li><strong>KLSYN88</strong> — The original Klatt synthesizer implementation in C, available
       from the MIT Speech Communication Group archives.</li>
     <li><strong>World Synthesizer</strong> — <a href="https://github.com/mmorise/World">https://github.com/mmorise/World</a>

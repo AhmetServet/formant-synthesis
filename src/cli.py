@@ -9,9 +9,7 @@ from .audio_utils import normalize, save_spectrogram, write_wav
 from .formant_synthesizer import FormantSynthesizer
 from .phonemes import (
     build_phoneme_params,
-    generate_default_profile,
     list_phoneme_chars,
-    save_voice_profile as save_profile,
 )
 from .sentence_builder import text_to_audio
 
@@ -36,7 +34,6 @@ def main():
     synth_parser.add_argument("--open-quotient", type=float, default=0.5, help="Glottal open quotient 0.3–0.7 (default: 0.5)")
     synth_parser.add_argument("--flutter", type=float, default=0.02, help="Random F0 variation 0–0.25 (default: 0.02)")
     synth_parser.add_argument("--spectrogram", action="store_true", help="Save a spectrogram image alongside the WAV")
-    synth_parser.add_argument("--profile", help="Path to voice profile JSON (overrides default formant values)")
     synth_parser.add_argument("--normalize", action="store_true", default=True, help="Normalize output audio level")
 
     # ── test-vowels ────────────────────────────────────────────────
@@ -45,15 +42,10 @@ def main():
     test_parser.add_argument("--f0", "--pitch", type=float, default=120, help="Fundamental frequency in Hz")
     test_parser.add_argument("--sample-rate", type=int, default=22050)
     test_parser.add_argument("--open-quotient", type=float, default=0.5)
-    test_parser.add_argument("--profile", help="Voice profile JSON")
     test_parser.add_argument("--spectrogram", action="store_true")
 
     # ── phonemes ───────────────────────────────────────────────────
-    phon_parser = sub.add_parser("phonemes", help="List available Turkish phonemes")
-
-    # ── default-profile ────────────────────────────────────────────
-    prof_parser = sub.add_parser("default-profile", help="Generate and save the default voice profile")
-    prof_parser.add_argument("-o", "--output", default="obj/default_profile.json", help="Output JSON file")
+    sub.add_parser("phonemes", help="List available Turkish phonemes")
 
     # ── serve ──────────────────────────────────────────────────────
     sub.add_parser("serve", help="Launch the Streamlit web interface")
@@ -70,8 +62,6 @@ def main():
         _cmd_test_vowels(args)
     elif args.command == "phonemes":
         _cmd_phonemes()
-    elif args.command == "default-profile":
-        _cmd_default_profile(args)
     elif args.command == "serve":
         _cmd_serve()
     else:
@@ -91,30 +81,13 @@ def _cmd_synthesize(args):
         "open_quotient": args.open_quotient,
     }
 
-    # Load voice profile if provided
-    if args.profile:
-        from .phonemes import load_voice_profile, apply_voice_profile
-        profile = load_voice_profile(args.profile)
-        # We apply profile by passing overrides to text_to_audio
-        # For now, load profile vowels as overrides
-        if "vowels" in profile:
-            overrides["profile_vowels"] = profile["vowels"]
-        if "f0_mean" in profile:
-            f0 = profile["f0_mean"]
-        else:
-            f0 = args.f0
-        if "sample_rate" in profile:
-            synth = FormantSynthesizer(sample_rate=profile.get("sample_rate", args.sample_rate) or args.sample_rate)
-    else:
-        f0 = args.f0
-
-    print(f"Synthesizing: \"{args.text}\"")
-    print(f"  F₀: {f0} Hz  |  Speed: {args.speed}x  |  SR: {args.sample_rate} Hz")
+    print(f'Synthesizing: "{args.text}"')
+    print(f"  F₀: {args.f0} Hz  |  Speed: {args.speed}x  |  SR: {args.sample_rate} Hz")
     print(f"  Output: {args.output}")
 
     _, audio = text_to_audio(
         args.text, synth,
-        f0=f0, speed=args.speed,
+        f0=args.f0, speed=args.speed,
         transition_ms=args.transition_ms,
         **overrides,
     )
@@ -138,24 +111,12 @@ def _cmd_test_vowels(args):
     synth = FormantSynthesizer(sample_rate=args.sample_rate)
     vowels = ["a", "e", "ı", "i", "o", "ö", "u", "ü"]
 
-    # Load profile if provided
-    if args.profile:
-        from .phonemes import load_voice_profile
-        profile = load_voice_profile(args.profile)
-        profile_vowels = profile.get("vowels", {})
-    else:
-        profile_vowels = {}
-
     segments = []
     gap = {"type": "silence", "f0": 0, "av": 0, "af": 0, "ah": 0,
            "duration_ms": 150, "attack_ms": 10, "release_ms": 10}
 
     for v in vowels:
         params = build_phoneme_params(v, f0=args.f0, open_quotient=args.open_quotient)
-        if v in profile_vowels:
-            for key in ("f1", "f2", "f3", "f4", "b1", "b2", "b3", "b4"):
-                if key in profile_vowels[v]:
-                    params[key] = profile_vowels[v][key]
         params["duration_ms"] = 400  # longer for test tones
         segments.append(params)
         segments.append(dict(gap))  # silence between vowels
@@ -184,17 +145,6 @@ def _cmd_phonemes():
         print(f"{p['char']:<6} {p['ipa']:<6} {p['type']:<14} "
               f"{p.get('f1',0):<6} {p.get('f2',0):<6} {p.get('f3',0):<6} {p.get('f4',0):<6} "
               f"{p.get('duration_ms',0):<8}")
-
-
-def _cmd_default_profile(args):
-    """Generate and save the default voice profile JSON."""
-    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
-    profile = generate_default_profile()
-    save_profile(profile, args.output)
-    print(f"Default voice profile saved to {args.output}")
-    print(f"  Speaker: {profile['speaker']}")
-    print(f"  F₀ mean: {profile['f0_mean']} Hz")
-    print(f"  Vowels: {', '.join(profile['vowels'].keys())}")
 
 
 def _cmd_serve():
